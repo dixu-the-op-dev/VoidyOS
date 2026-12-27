@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">VoidUI</string>
+    <string name="dynamic_bar_accessibility_desc">Allows VoidUI Dynamic Bar to render active events around the camera cutout and detect excluded apps and keyboard visibility.</string>
+</resources>

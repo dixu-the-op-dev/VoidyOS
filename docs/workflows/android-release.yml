@@ -1,0 +1,109 @@
+name: VoidUI Release APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: 'Release tag name (e.g. v2.0.0)'
+        required: true
+        default: 'v2.0.0'
+      release_name:
+        description: 'Release title'
+        required: false
+        default: 'VoidyOS v2.0.0 (VoidUI)'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build & Publish APK Release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+          cache: gradle
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Ensure Gradle Wrapper Executable
+        run: |
+          if [ -f "./gradlew" ]; then
+            chmod +x gradlew
+          else
+            gradle wrapper
+            chmod +x gradlew
+          fi
+
+      - name: Resolve Release Tag
+        id: meta
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ github.event.inputs.tag_name }}"
+            TITLE="${{ github.event.inputs.release_name }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+            TITLE="VoidyOS ${GITHUB_REF_NAME} (VoidUI)"
+          fi
+          if [ -z "$TITLE" ]; then
+            TITLE="VoidyOS ${TAG} (VoidUI)"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "title=${TITLE}" >> "$GITHUB_OUTPUT"
+          echo "apk_name=VoidyOS-${TAG}.apk" >> "$GITHUB_OUTPUT"
+
+      - name: Build Debug APK
+        run: ./gradlew :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Package APK & SHA-256 Checksum
+        shell: bash
+        run: |
+          mkdir -p release-assets
+          cp app/build/outputs/apk/debug/app-debug.apk "release-assets/${{ steps.meta.outputs.apk_name }}"
+          cd release-assets
+          sha256sum "${{ steps.meta.outputs.apk_name }}" > "${{ steps.meta.outputs.apk_name }}.sha256"
+          ls -lh
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VoidyOS-release-apk
+          path: release-assets/*
+          retention-days: 30
+
+      - name: Publish GitHub Release with APK
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: ${{ steps.meta.outputs.title }}
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          body: |
+            ## VoidyOS ${{ steps.meta.outputs.tag }} *(VoidUI Launcher)*
+
+            ### Highlights
+            - **OriginOS 6 Control Centre**: Exact translucent glass cards, Connectivity hub, Media player, split Vibrate/Silent pill, Do Not Disturb pill, vertical Volume & Brightness sliders, and labeled 4×3 circular toggles.
+            - **Stable Home Screen Layout**: Fixed startup reconciliation race and floating-point bottom-row eviction so icons stay locked and never disappear or drift.
+            - **Default Non-Tinted Icons**: Crisp full-color original app icons enabled by default (`iconStyle = 0`) with automatic one-time migration.
+            - **3D Mora Desktop Mate**: Multi-pose companion (`Idle`, `Walk`, `Sit on Dock`, `Charging Chibi`) + wake-word (`Mora` / `Jarvis`) + switchable 3-angle Roblox avatar.
+            - **iOS 18 OLED Calculator** & **Redmagic-inspired XArena**.
+
+            ### Install
+            1. Download `${{ steps.meta.outputs.apk_name }}` below.
+            2. Install on Android 8.0+ (API 26+) and set **VoidUI** as your default launcher.
+            3. Optional: verify integrity using `${{ steps.meta.outputs.apk_name }}.sha256`.
+          files: |
+            release-assets/${{ steps.meta.outputs.apk_name }}
+            release-assets/${{ steps.meta.outputs.apk_name }}.sha256

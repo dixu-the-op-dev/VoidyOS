@@ -1,0 +1,6 @@
+{
+  "name": "VoidUI",
+  "description": "Flagship Android launcher blending iOS Liquid Glass, HyperOS depth refraction, ColorOS obsidian Fluid Cloud, and XOS App Drawer & XArena with switchable OS styles.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
