@@ -144,6 +144,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -151,6 +152,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -164,6 +166,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.xos20.launcher.perf.WallpaperBlurCache
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -218,49 +221,52 @@ val VOIDUI_CC_TILE_IDS = listOf(
 @Composable
 private fun Modifier.ccGlassSurface(
     slot: GlassSlot = GlassSlot.Pill,
-    shape: CornerBasedShape = CircleShape
+    shape: CornerBasedShape = CircleShape,
+    isTile: Boolean = false
 ): Modifier {
     val _snap = LiquidGlassManager.versionState
     val base = GlassTheme.config(slot)
     val thinRimOn = LiquidGlassManager.thinWhiteRimEnabled
-    // Authentic OriginOS 6 milky frosted glass: soft blur, zero fisheye/rainbow distortion,
-    // luminous hairline rim, and crisp translucent tint letting wallpaper tones glow through.
+    // Authentic OriginOS 6 milky optical glass:
+    // vibrant wallpaper bleed-through, zero rainbow/fisheye warp, silky vertical lift,
+    // and razor-sharp diagonal specular rim (strong top-left & bottom-right, delicate mid-sides).
     val resolved = base.copy(
         adaptive = true,
         dark = false,
-        blurDp = base.blurDp.coerceIn(18f, 28f),
+        blurDp = base.blurDp.coerceIn(22f, 30f),
         bevelDp = 0f,
         strengthDp = 0f,
         chroma = 0f,
-        saturation = 1.16f,
-        contrast = 1.02f,
-        tint = Color.White.copy(alpha = 0.14f),
-        rimAlpha = 0.34f,
-        specAlpha = 0.14f,
-        innerShadow = 0.04f,
-        shadowDp = base.shadowDp.coerceIn(0f, 8f),
-        shadowAlpha = base.shadowAlpha.coerceIn(0.06f, 0.18f)
+        saturation = 1.24f,
+        contrast = 1.03f,
+        tint = Color.White.copy(alpha = if (isTile) 0.16f else 0.11f),
+        rimAlpha = 0.36f,
+        specAlpha = 0.16f,
+        innerShadow = 0.03f,
+        shadowDp = base.shadowDp.coerceIn(0f, 6f),
+        shadowAlpha = base.shadowAlpha.coerceIn(0.04f, 0.12f)
     )
     return this
         .clip(shape)
         .liquidGlass(resolved, shape)
         .background(
             brush = Brush.verticalGradient(
-                0f to Color.White.copy(alpha = 0.19f),
-                0.5f to Color.White.copy(alpha = 0.11f),
-                1f to Color.White.copy(alpha = 0.16f)
+                0f to Color.White.copy(alpha = if (isTile) 0.24f else 0.17f),
+                0.5f to Color.White.copy(alpha = if (isTile) 0.16f else 0.09f),
+                1f to Color.White.copy(alpha = if (isTile) 0.20f else 0.14f)
             ),
             shape = shape
         )
         .let { mod ->
             if (!thinRimOn) mod
             else mod.border(
-                width = 0.85.dp,
+                width = 0.95.dp,
                 brush = Brush.linearGradient(
-                    0f to Color.White.copy(alpha = 0.44f),
-                    0.35f to Color.White.copy(alpha = 0.16f),
-                    0.70f to Color.White.copy(alpha = 0.10f),
-                    1f to Color.White.copy(alpha = 0.28f)
+                    0f to Color.White.copy(alpha = 0.56f),
+                    0.26f to Color.White.copy(alpha = 0.22f),
+                    0.50f to Color.White.copy(alpha = 0.07f),
+                    0.76f to Color.White.copy(alpha = 0.18f),
+                    1f to Color.White.copy(alpha = 0.38f)
                 ),
                 shape = shape
             )
@@ -290,8 +296,13 @@ private val ORIGIN_OS6_TILES = listOf(
     OriginOs6TileSpec("qr", "Scan code", Icons.Rounded.QrCodeScanner)
 )
 
-private val ORIGIN_BLUE = Color(0xFF2B7FFF)
+private val ORIGIN_BLUE = Color(0xFF2E80FF)
 private val ORIGIN_DATA_GREEN = Color(0xFF34C759)
+private val ORIGIN_LABEL_SHADOW = Shadow(
+    color = Color.Black.copy(alpha = 0.28f),
+    offset = Offset(0f, 1.2f),
+    blurRadius = 4f
+)
 
 private fun ccLightActiveFill(): Color = Color.White.copy(alpha = 0.84f)
 private fun ccTileLightActiveFill(): Color = Color.White.copy(alpha = 0.86f)
@@ -712,23 +723,24 @@ fun XosControlCenterV2(
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        0f to Color(0x2E0B100D),
-                        0.5f to Color(0x240D1210),
-                        1f to Color(0x380A0D0C)
+                        0f to Color(0x1C0B100D),
+                        0.48f to Color(0x100D1210),
+                        1f to Color(0x260A0D0C)
                     )
                 )
         )
         val availW = maxWidth.value.coerceAtLeast(320f)
         val frameW = availW.coerceAtMost(420f)
         val sc = frameW / 412f
-        val sideMargin = (24f * sc).dp
-        val cardGap = (16f * sc).dp
+        val sideMargin = (28f * sc).dp
+        val cardGap = (20f * sc).dp
         val contentW = (frameW.dp - sideMargin * 2)
-        val tileGap = (14f * sc).dp
-        val tileSize = minOf((62f * sc).dp, (contentW - tileGap * 3f) / 4f)
-        val topCardH = (164f * sc).dp
-        val midSectionH = (158f * sc).dp
-        val pillH = (midSectionH - (14f * sc).dp) / 2f
+        val squareCardSide = (contentW - cardGap) / 2f
+        val tileGap = (16f * sc).dp
+        val tileSize = minOf((64f * sc).dp, (contentW - tileGap * 3f) / 4f)
+        val topCardH = squareCardSide
+        val midSectionH = (166f * sc).dp
+        val pillH = (midSectionH - (16f * sc).dp) / 2f
 
         Column(
             modifier = Modifier
@@ -737,8 +749,8 @@ fun XosControlCenterV2(
                 .fillMaxHeight()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = sideMargin)
-                .padding(top = (28f * sc).dp, bottom = (20f * sc).dp),
-            verticalArrangement = Arrangement.spacedBy((18f * sc).dp)
+                .padding(top = (44f * sc).dp, bottom = (28f * sc).dp),
+            verticalArrangement = Arrangement.spacedBy((22f * sc).dp)
         ) {
             // 1. OriginOS 6 Top Hero Row: Left 2x2 Connectivity Card | Right Media Player Card
             Row(
@@ -895,7 +907,7 @@ fun XosControlCenterV2(
                             .testTag("cc_volume_slider")
                     )
 
-                    // Right slider: Brightness (OriginOS 6 charcoal auto-brightness sun icon inside crisp white fill)
+                    // Right slider: Brightness (exact OriginOS 6 charcoal sun-ring with 'A' inside milky white fill)
                     CcRefVerticalSlider(
                         value = bri,
                         onValueChange = { next ->
@@ -913,9 +925,9 @@ fun XosControlCenterV2(
                             }
                         },
                         icon = Icons.Rounded.BrightnessAuto,
-                        iconTint = Color(0xFF3A3A3C),
+                        iconTint = Color(0xFF434547),
                         badgeColor = Color.White,
-                        isAutoBadge = false,
+                        isAutoBadge = true,
                         contentDescription = "Brightness",
                         staggerProgress = ccStagger(panelProgress, 3),
                         onLongPress = { miniPanel = CcMiniPanel.Brightness },
@@ -932,8 +944,8 @@ fun XosControlCenterV2(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = (6f * sc).dp),
-                verticalArrangement = Arrangement.spacedBy((18f * sc).dp)
+                    .padding(top = (14f * sc).dp),
+                verticalArrangement = Arrangement.spacedBy((22f * sc).dp)
             ) {
                 originRows.forEachIndexed { rowIdx, rowTiles ->
                     key(rowIdx) {
@@ -969,19 +981,20 @@ fun XosControlCenterV2(
                 }
             }
 
-            // Subtle footer controls tucked cleanly below the grid (Edit & Lock)
+            // Subtle secondary controls placed cleanly below primary OriginOS 6 viewport
+            Spacer(Modifier.height((34f * sc).dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 6.dp),
+                    .alpha(0.68f),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .height(38.dp)
-                        .ccGlassSurface(GlassSlot.Pill, CircleShape)
+                        .height(36.dp)
+                        .ccGlassSurface(GlassSlot.Pill, CircleShape, isTile = true)
                         .clickable {
                             MotionCatalog.performHaptic(view, HapticCue.Tick)
                             val next = VoidOsStyleStore.cycleNext(c)
@@ -993,7 +1006,7 @@ fun XosControlCenterV2(
                 ) {
                     Text(
                         text = VoidOsStyleStore.current.label,
-                        color = Color.White.copy(alpha = 0.88f),
+                        color = Color.White.copy(alpha = 0.90f),
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.Medium
                     )
@@ -1002,8 +1015,8 @@ fun XosControlCenterV2(
                 Box(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .height(38.dp)
-                        .ccGlassSurface(GlassSlot.Pill, CircleShape)
+                        .height(36.dp)
+                        .ccGlassSurface(GlassSlot.Pill, CircleShape, isTile = true)
                         .clickable {
                             MotionCatalog.performHaptic(view, HapticCue.Tick)
                             ccScope.launch { panel.settle(false) }
@@ -1015,7 +1028,7 @@ fun XosControlCenterV2(
                 ) {
                     Text(
                         text = "Settings",
-                        color = Color.White.copy(alpha = 0.88f),
+                        color = Color.White.copy(alpha = 0.90f),
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.Medium
                     )
@@ -1958,32 +1971,48 @@ private fun CcRefVerticalSlider(
                     if (frac > 0.01f) {
                         val fillH = size.height * frac
                         drawRect(
-                            color = Color.White,
+                            color = Color(0xFFF3F5F4),
                             topLeft = Offset(0f, size.height - fillH),
                             size = Size(size.width, fillH)
                         )
                     }
                 }
         )
-        // Signature XOS bottom glyph (Auto 'A' inside sun ring for Brightness, crisp blue Speaker for Volume)
+        // Outer luminous glass rim drawn OVER the white fill so even 95% brightness stays glassy
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .border(
+                    width = 0.95.dp,
+                    brush = Brush.linearGradient(
+                        0f to Color.White.copy(alpha = 0.56f),
+                        0.3f to Color.White.copy(alpha = 0.18f),
+                        0.6f to Color.White.copy(alpha = 0.08f),
+                        1f to Color.White.copy(alpha = 0.36f)
+                    ),
+                    shape = shape
+                )
+        )
+        // Exact OriginOS 6 bottom glyph (custom Sun-with-'A' for Brightness, crisp blue Speaker for Volume)
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 16.dp),
+                .padding(bottom = 17.dp),
             contentAlignment = Alignment.Center
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = contentDescription,
-                tint = if (iconOnLight) iconTint else Color.White.copy(alpha = 0.94f),
-                modifier = Modifier.size(28.dp)
-            )
+            val activeTint = if (iconOnLight) iconTint else Color.White.copy(alpha = 0.95f)
             if (isAutoBadge) {
-                Text(
-                    text = "A",
-                    color = if (iconOnLight) Color.White else Color(0xFF0D0F14),
-                    fontSize = 8.sp,
-                    fontWeight = FontWeight.Black
+                OriginAutoBrightnessIcon(
+                    tint = activeTint,
+                    size = 30.dp,
+                    showAutoLetter = true
+                )
+            } else {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = contentDescription,
+                    tint = activeTint,
+                    modifier = Modifier.size(28.dp)
                 )
             }
         }
@@ -2294,14 +2323,9 @@ private fun OriginConnectivityCard(
 ) {
     val cardShape = RoundedCornerShape(30.dp)
     val wifiOrbBg by animateColorAsState(
-        targetValue = if (wifiOn) Color.White else Color.White.copy(alpha = 0.20f),
+        targetValue = if (wifiOn) Color.White.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.16f),
         animationSpec = MotionCatalog.byId("P2").spec(),
         label = "origin_wifi_bg"
-    )
-    val wifiGlyphTint by animateColorAsState(
-        targetValue = if (wifiOn) ORIGIN_BLUE else Color.White,
-        animationSpec = MotionCatalog.byId("P2").spec(),
-        label = "origin_wifi_tint"
     )
     val cellOrbBg by animateColorAsState(
         targetValue = if (cellOn) ORIGIN_DATA_GREEN else Color.White.copy(alpha = 0.20f),
@@ -2309,7 +2333,7 @@ private fun OriginConnectivityCard(
         label = "origin_cell_bg"
     )
     val airOrbBg by animateColorAsState(
-        targetValue = if (airOn) Color.White else Color.White.copy(alpha = 0.20f),
+        targetValue = if (airOn) Color.White.copy(alpha = 0.94f) else Color.White.copy(alpha = 0.20f),
         animationSpec = MotionCatalog.byId("P2").spec(),
         label = "origin_air_bg"
     )
@@ -2332,12 +2356,12 @@ private fun OriginConnectivityCard(
             .padding(14.dp),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
-        // Top row: Wi-Fi circular pill + "Wi-Fi" bold label
+        // Top row: Wi-Fi circular orb + "Wi-Fi" label
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .clip(RoundedCornerShape(24.dp))
+                .clip(RoundedCornerShape(26.dp))
                 .combinedClickable(
                     onClick = onWifiClick,
                     onLongClick = onWifiLongPress
@@ -2348,38 +2372,45 @@ private fun OriginConnectivityCard(
         ) {
             Box(
                 modifier = Modifier
-                    .size(50.dp)
+                    .size(54.dp)
                     .clip(CircleShape)
-                    .background(wifiOrbBg),
+                    .background(wifiOrbBg)
+                    .border(
+                        width = 0.6.dp,
+                        color = Color.White.copy(alpha = if (wifiOn) 0.34f else 0.16f),
+                        shape = CircleShape
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Wifi,
                     contentDescription = "Wi-Fi",
-                    tint = wifiGlyphTint,
-                    modifier = Modifier.size(24.dp)
+                    tint = Color.White,
+                    modifier = Modifier.size(26.dp)
                 )
             }
             Text(
                 text = "Wi-Fi",
                 color = Color.White,
-                fontSize = 15.sp,
+                fontSize = 15.5.sp,
                 fontWeight = FontWeight.SemiBold,
+                letterSpacing = (-0.2).sp,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                style = TextStyle(shadow = ORIGIN_LABEL_SHADOW)
             )
         }
 
-        // Delicate horizontal glass divider
+        // Delicate horizontal hairline divider
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 8.dp)
-                .height(0.8.dp)
-                .background(Color.White.copy(alpha = 0.18f))
+                .padding(horizontal = 4.dp, vertical = 7.dp)
+                .height(0.75.dp)
+                .background(Color.White.copy(alpha = 0.22f))
         )
 
-        // Bottom row: Mobile Data (emerald green when ON) & Airplane Mode
+        // Bottom row: Mobile Data (emerald green #34C759 when ON) & Airplane Mode (pointed right!)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2389,7 +2420,7 @@ private fun OriginConnectivityCard(
         ) {
             Box(
                 modifier = Modifier
-                    .size(50.dp)
+                    .size(54.dp)
                     .clip(CircleShape)
                     .background(cellOrbBg)
                     .combinedClickable(
@@ -2399,16 +2430,14 @@ private fun OriginConnectivityCard(
                     .testTag("cc_mobile_data_pill"),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.SwapVert,
-                    contentDescription = "Mobile Data",
+                OriginMobileDataIcon(
                     tint = Color.White,
-                    modifier = Modifier.size(26.dp)
+                    size = 28.dp
                 )
             }
             Box(
                 modifier = Modifier
-                    .size(50.dp)
+                    .size(54.dp)
                     .clip(CircleShape)
                     .background(airOrbBg)
                     .clickable(onClick = onAirClick)
@@ -2419,7 +2448,9 @@ private fun OriginConnectivityCard(
                     imageVector = Icons.Rounded.Flight,
                     contentDescription = "Airplane Mode",
                     tint = airGlyphTint,
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier
+                        .size(26.dp)
+                        .rotate(90f)
                 )
             }
         }
@@ -2475,9 +2506,9 @@ private fun OriginMediaCard(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(48.dp)
+                        .size(52.dp)
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.86f)),
+                        .background(Color(0xFFECEFED).copy(alpha = 0.92f)),
                     contentAlignment = Alignment.Center
                 ) {
                     if (artwork != null) {
@@ -2491,8 +2522,8 @@ private fun OriginMediaCard(
                         Icon(
                             imageVector = Icons.Rounded.MusicNote,
                             contentDescription = null,
-                            tint = Color(0xFFB5B9C4),
-                            modifier = Modifier.size(26.dp)
+                            tint = Color(0xFFB5BABC),
+                            modifier = Modifier.size(30.dp)
                         )
                     }
                 }
@@ -2504,11 +2535,9 @@ private fun OriginMediaCard(
                         .clickable(onClick = onCast),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Sensors,
-                        contentDescription = "Audio output",
-                        tint = Color.White.copy(alpha = 0.56f),
-                        modifier = Modifier.size(20.dp)
+                    OriginCastOutputIcon(
+                        tint = Color.White.copy(alpha = 0.34f),
+                        size = 24.dp
                     )
                 }
             }
@@ -2518,8 +2547,10 @@ private fun OriginMediaCard(
                 color = Color.White,
                 fontSize = 15.5.sp,
                 fontWeight = FontWeight.SemiBold,
+                letterSpacing = (-0.2).sp,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                overflow = TextOverflow.Ellipsis,
+                style = TextStyle(shadow = ORIGIN_LABEL_SHADOW)
             )
 
             Row(
@@ -2539,13 +2570,13 @@ private fun OriginMediaCard(
                         Icons.Rounded.SkipPrevious,
                         "Previous",
                         tint = Color.White,
-                        modifier = Modifier.size(26.dp)
+                        modifier = Modifier.size(28.dp)
                     )
                 }
                 Box(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
-                        .size(36.dp)
+                        .size(38.dp)
                         .clip(CircleShape)
                         .clickable(onClick = onPlayPause),
                     contentAlignment = Alignment.Center
@@ -2554,7 +2585,7 @@ private fun OriginMediaCard(
                         if (isPlaying && title != null) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                         "Play or Pause",
                         tint = Color.White,
-                        modifier = Modifier.size(30.dp)
+                        modifier = Modifier.size(34.dp)
                     )
                 }
                 Box(
@@ -2569,7 +2600,7 @@ private fun OriginMediaCard(
                         Icons.Rounded.SkipNext,
                         "Next",
                         tint = Color.White,
-                        modifier = Modifier.size(26.dp)
+                        modifier = Modifier.size(28.dp)
                     )
                 }
             }
@@ -2587,7 +2618,7 @@ private fun OriginSplitSoundPill(
     onSilentClick: () -> Unit
 ) {
     val vibBg by animateColorAsState(
-        targetValue = if (vibOn) Color.White else Color.White.copy(alpha = 0.14f),
+        targetValue = if (vibOn) Color.White.copy(alpha = 0.94f) else Color.White.copy(alpha = 0.14f),
         animationSpec = MotionCatalog.byId("P2").spec(),
         label = "origin_vib_bg"
     )
@@ -2597,7 +2628,7 @@ private fun OriginSplitSoundPill(
         label = "origin_vib_tint"
     )
     val silentBg by animateColorAsState(
-        targetValue = if (silentOn) Color.White else Color.White.copy(alpha = 0.14f),
+        targetValue = if (silentOn) Color.White.copy(alpha = 0.94f) else Color.White.copy(alpha = 0.14f),
         animationSpec = MotionCatalog.byId("P2").spec(),
         label = "origin_silent_bg"
     )
@@ -2630,24 +2661,22 @@ private fun OriginSplitSoundPill(
         ) {
             Box(
                 modifier = Modifier
-                    .size(46.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
                     .background(vibBg),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Vibration,
-                    contentDescription = "Vibrate",
+                OriginVibrateIcon(
                     tint = vibTint,
-                    modifier = Modifier.size(22.dp)
+                    size = 26.dp
                 )
             }
         }
         Box(
             modifier = Modifier
-                .width(0.9.dp)
-                .height(26.dp)
-                .background(Color.White.copy(alpha = 0.24f))
+                .width(0.8.dp)
+                .height(24.dp)
+                .background(Color.White.copy(alpha = 0.25f))
         )
         Box(
             modifier = Modifier
@@ -2658,7 +2687,7 @@ private fun OriginSplitSoundPill(
         ) {
             Box(
                 modifier = Modifier
-                    .size(46.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
                     .background(silentBg),
                 contentAlignment = Alignment.Center
@@ -2667,7 +2696,7 @@ private fun OriginSplitSoundPill(
                     imageVector = Icons.Rounded.NotificationsOff,
                     contentDescription = "Mute",
                     tint = silentTint,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(23.dp)
                 )
             }
         }
@@ -2682,7 +2711,7 @@ private fun OriginDndPill(
     onClick: () -> Unit
 ) {
     val bgFill by animateColorAsState(
-        targetValue = if (dndOn) Color.White else Color.White.copy(alpha = 0.16f),
+        targetValue = if (dndOn) Color.White.copy(alpha = 0.94f) else Color.White.copy(alpha = 0.16f),
         animationSpec = MotionCatalog.byId("P2").spec(),
         label = "origin_dnd_orb"
     )
@@ -2703,13 +2732,13 @@ private fun OriginDndPill(
             }
             .ccGlassSurface(GlassSlot.Pill, CircleShape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Box(
             modifier = Modifier
-                .size(46.dp)
+                .size(48.dp)
                 .clip(CircleShape)
                 .background(bgFill),
             contentAlignment = Alignment.Center
@@ -2718,16 +2747,18 @@ private fun OriginDndPill(
                 imageVector = Icons.Rounded.DarkMode,
                 contentDescription = "Do Not Disturb",
                 tint = iconTint,
-                modifier = Modifier.size(22.dp)
+                modifier = Modifier.size(23.dp)
             )
         }
         Text(
             text = "Do Not\nDisturb",
             color = Color.White,
-            fontSize = 13.5.sp,
-            lineHeight = 16.sp,
+            fontSize = 14.sp,
+            lineHeight = 16.5.sp,
             fontWeight = FontWeight.SemiBold,
-            maxLines = 2
+            letterSpacing = (-0.15).sp,
+            maxLines = 2,
+            style = TextStyle(shadow = ORIGIN_LABEL_SHADOW)
         )
     }
 }
@@ -2753,7 +2784,7 @@ private fun OriginRoundLabeledTile(
     val glyphTint by animateColorAsState(
         targetValue = when {
             isOn -> activeIconTint
-            dimmed -> Color.White.copy(alpha = 0.42f)
+            dimmed -> Color.White.copy(alpha = 0.36f)
             else -> Color.White
         },
         animationSpec = MotionCatalog.byId("P2").spec(),
@@ -2770,12 +2801,12 @@ private fun OriginRoundLabeledTile(
                 compositingStrategy = CompositingStrategy.ModulateAlpha
             },
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(9.dp)
     ) {
         Box(
             modifier = Modifier
                 .size(tileSize)
-                .ccGlassSurface(GlassSlot.Pill, CircleShape)
+                .ccGlassSurface(GlassSlot.Pill, CircleShape, isTile = true)
                 .combinedClickable(
                     onClick = onClick,
                     onLongClick = onLongPress
@@ -2789,36 +2820,44 @@ private fun OriginRoundLabeledTile(
                         .fillMaxSize()
                         .scale(fillFrac)
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.96f))
+                        .background(Color(0xFFF6F7F7))
                 )
             }
-            if (spec.id == "torch") {
-                TorchSvgIcon(
+            val iconSz = tileSize * 0.45f
+            when (spec.id) {
+                "torch" -> TorchSvgIcon(
                     isOn = isOn,
-                    size = tileSize * 0.44f,
+                    size = iconSz,
                     onTint = activeIconTint,
                     offTint = glyphTint,
                     beamColor = Color(0xFFF59E0B),
                     showGlow = false
                 )
-            } else {
-                Icon(
+                "rot" -> OriginAutoRotateIcon(tint = glyphTint, size = iconSz)
+                "hotspot" -> OriginHotspotIcon(tint = glyphTint, size = iconSz)
+                "device_controls" -> OriginDeviceHomeIcon(tint = glyphTint, size = iconSz * 0.94f)
+                "quick_share" -> OriginQuickShareIcon(tint = glyphTint, size = iconSz)
+                "calc" -> OriginCalculatorIcon(tint = glyphTint, size = iconSz)
+                "qr" -> OriginScanCodeIcon(tint = glyphTint, size = iconSz)
+                else -> Icon(
                     imageVector = spec.icon,
                     contentDescription = spec.label,
                     tint = glyphTint,
-                    modifier = Modifier.size(tileSize * 0.43f)
+                    modifier = Modifier.size(iconSz)
                 )
             }
         }
         Text(
             text = spec.label,
-            color = if (dimmed) Color.White.copy(alpha = 0.56f) else Color.White.copy(alpha = 0.94f),
-            fontSize = 11.5.sp,
-            lineHeight = 13.5.sp,
+            color = if (dimmed) Color.White.copy(alpha = 0.56f) else Color.White.copy(alpha = 0.95f),
+            fontSize = 11.8.sp,
+            lineHeight = 14.sp,
             fontWeight = FontWeight.Medium,
+            letterSpacing = (-0.1).sp,
             textAlign = TextAlign.Center,
             maxLines = 2,
-            overflow = TextOverflow.Ellipsis
+            overflow = TextOverflow.Ellipsis,
+            style = TextStyle(shadow = ORIGIN_LABEL_SHADOW)
         )
     }
 }
