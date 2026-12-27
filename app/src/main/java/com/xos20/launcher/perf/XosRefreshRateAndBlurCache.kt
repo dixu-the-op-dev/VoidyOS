@@ -289,11 +289,47 @@ object WallpaperBlurCache {
                 configureForDevice(ctx)
                 val src = sourceProvider() ?: return@runCatching null
                 if (src.isRecycled || src.width <= 0 || src.height <= 0) return@runCatching null
-                val out = buildDownsampledBlur(src, maxSidePx.coerceIn(64, 320), radius.coerceIn(2, 32))
+                val out = buildDownsampledBlur(src, maxSidePx.coerceIn(64, 320), radius.coerceIn(2, 32), passes = 2)
                 if (out != null && !out.isRecycled) {
                     cache.put(key, out)
                 }
                 out
+            }.getOrNull()
+        }
+    }
+
+    /**
+     * Generates/reuses the exact OriginOS 6 dual-blur pair from the 756px reference:
+     * - first: soft backdrop (radius 3, 3 passes)
+     * - second: deeply frosted glass layer sampled per-tile by screen position (radius 9, 3 passes)
+     */
+    suspend fun getOrCreateDualBlurAsync(
+        ctx: Context,
+        keyBase: String,
+        sourceProvider: () -> Bitmap?,
+        maxSidePx: Int = 160
+    ): Pair<Bitmap, Bitmap>? {
+        val softKey = "${keyBase}_soft3"
+        val frostKey = "${keyBase}_frost9"
+        val cachedSoft = peek(softKey)
+        val cachedFrost = peek(frostKey)
+        if (cachedSoft != null && cachedFrost != null) return cachedSoft to cachedFrost
+
+        return withContext(InteractionGate.ioDispatcher) {
+            val s2 = peek(softKey)
+            val f2 = peek(frostKey)
+            if (s2 != null && f2 != null) return@withContext s2 to f2
+            runCatching {
+                configureForDevice(ctx)
+                val src = sourceProvider() ?: return@runCatching null
+                if (src.isRecycled || src.width <= 0 || src.height <= 0) return@runCatching null
+                val soft = buildDownsampledBlur(src, maxSidePx.coerceIn(90, 200), radius = 3, passes = 3)
+                    ?: return@runCatching null
+                val frost = buildDownsampledBlur(src, maxSidePx.coerceIn(90, 200), radius = 9, passes = 3)
+                    ?: return@runCatching null
+                cache.put(softKey, soft)
+                cache.put(frostKey, frost)
+                soft to frost
             }.getOrNull()
         }
     }
@@ -317,10 +353,10 @@ object WallpaperBlurCache {
     }
 
     /**
-     * Pure downsampled separable box blur (two-pass approximation of Gaussian blur).
+     * Pure downsampled separable box blur (3 passes approximate Gaussian closely).
      * Allocates only flat IntArrays proportional to tiny downsampled dimensions (e.g., ~90x160).
      */
-    fun buildDownsampledBlur(src: Bitmap, maxSidePx: Int, radius: Int): Bitmap? {
+    fun buildDownsampledBlur(src: Bitmap, maxSidePx: Int, radius: Int, passes: Int = 2): Bitmap? {
         val w = src.width
         val h = src.height
         if (w <= 0 || h <= 0) return null
@@ -352,12 +388,11 @@ object WallpaperBlurCache {
         val tmpPixels = IntArray(count)
         work.getPixels(srcPixels, 0, dw, 0, 0, dw, dh)
 
-        // Two fast separable passes produce silky frosted Gaussian-like gradients
         val r = radius.coerceIn(1, min(dw, dh) / 2 - 1).coerceAtLeast(1)
-        boxBlurHorizontal(srcPixels, tmpPixels, dw, dh, r)
-        boxBlurVertical(tmpPixels, srcPixels, dw, dh, r)
-        boxBlurHorizontal(srcPixels, tmpPixels, dw, dh, r)
-        boxBlurVertical(tmpPixels, srcPixels, dw, dh, r)
+        repeat(passes.coerceIn(1, 4)) {
+            boxBlurHorizontal(srcPixels, tmpPixels, dw, dh, r)
+            boxBlurVertical(tmpPixels, srcPixels, dw, dh, r)
+        }
 
         work.setPixels(srcPixels, 0, dw, 0, 0, dw, dh)
         return work

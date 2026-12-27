@@ -119,4 +119,28 @@ class RefreshRateAndPerfOptimizationTest {
         XosIconPipeline.trimMemory(ComponentCallbacks2.TRIM_MEMORY_COMPLETE)
         assertEquals(0, XosIconPipeline.bitmapCache.size())
     }
+
+    @Test
+    fun originOs6TilesAndDualBlurWorkCorrectly() {
+        assertEquals(12, DEFAULT_ORIGIN_CC_TILES.size)
+        assertEquals(12, DEFAULT_ORIGIN_CC_TILES.map { it.id }.toSet().size)
+        assertEquals(3, DEFAULT_ORIGIN_CC_TILES.chunked(4).size)
+        assertTrue(DEFAULT_ORIGIN_CC_TILES.all { it.id.isNotBlank() && it.label.isNotBlank() })
+
+        // Verify 3-pass soft (r=3) & frost (r=9) downsampled box blur succeed cleanly
+        val src = Bitmap.createBitmap(90, 160, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.rgb(65, 96, 50))
+        }
+        val soft = WallpaperBlurCache.buildDownsampledBlur(src, maxSidePx = 160, radius = 3, passes = 3)
+        val frost = WallpaperBlurCache.buildDownsampledBlur(src, maxSidePx = 160, radius = 9, passes = 3)
+        assertNotNull(soft)
+        assertNotNull(frost)
+        assertEquals(90, soft!!.width)
+        assertEquals(160, soft.height)
+        assertEquals(90, frost!!.width)
+        assertEquals(160, frost.height)
+        src.recycle()
+        soft.recycle()
+        frost.recycle()
+    }
 }

@@ -426,19 +426,24 @@ fun XosControlCenterV2(
         }
     }
     val wallTick = WallpaperStore.changeTick
-    var blurredBackdrop by remember { mutableStateOf<Bitmap?>(null) }
+    var softBackdrop by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    var frostBackdrop by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
     LaunchedEffect(panel.visible, wallTick) {
         if (panel.visible) {
-            val cacheKey = "cc_origin_blur_v1_$wallTick"
-            blurredBackdrop = WallpaperBlurCache.getOrCreateAsync(
+            val dual = WallpaperBlurCache.getOrCreateDualBlurAsync(
                 ctx = c,
-                key = cacheKey,
-                sourceProvider = { WallpaperStore.loadHome(c, 360, 720) },
-                maxSidePx = 160,
-                radius = 18
+                keyBase = "cc_origin_dual_v1_$wallTick",
+                sourceProvider = { WallpaperStore.loadHome(c, 360, 640) },
+                maxSidePx = 160
             )
+            if (dual != null) {
+                softBackdrop = dual.first.asImageBitmap()
+                frostBackdrop = dual.second.asImageBitmap()
+            }
         }
     }
+    val hasFlash = remember { Torch.hasFlash(c) }
+    var brightnessPermPrompted by remember { mutableStateOf(false) }
     val notifs by NotifStore.items.collectAsState()
     val isScreenRec by NotifStore.screenRecording.collectAsState()
     val jarvisBusy by DynamicBarLiveSignals.jarvisBusyLabel.collectAsState()
@@ -553,12 +558,24 @@ fun XosControlCenterV2(
                 Toast.makeText(c, "Opening Hotspot & Tethering", Toast.LENGTH_SHORT).show()
                 Sys.open(c, Settings.ACTION_WIRELESS_SETTINGS)
             }
-            "torch" -> Torch.toggle(c)
+            "torch" -> {
+                if (!Torch.toggle(c)) {
+                    Toast.makeText(
+                        c,
+                        if (!hasFlash) "Flashlight not available on this device" else "Camera flash is busy",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
             "bt" -> {
                 val adapter = runCatching { c.getSystemService(BluetoothManager::class.java)?.adapter }.getOrNull()
+                if (adapter == null) {
+                    Toast.makeText(c, "Bluetooth unavailable on this device", Toast.LENGTH_SHORT).show()
+                    return
+                }
                 val toggledSilently = runCatching {
                     @Suppress("DEPRECATION")
-                    if (adapter != null && Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
                         if (adapter.isEnabled) adapter.disable() else adapter.enable()
                         true
                     } else false
@@ -576,13 +593,7 @@ fun XosControlCenterV2(
                 val active = NotifStore.toggleScreenRecording()
                 Toast.makeText(c, if (active) "Screen recording started" else "Screen recording saved", Toast.LENGTH_SHORT).show()
             }
-            "dnd" -> {
-                Sys.toggleDnd(c)
-                VoidyFocusStore.setMode(
-                    c,
-                    if (activeFocus == VoidyFocusMode.DND) VoidyFocusMode.OFF else VoidyFocusMode.DND
-                )
-            }
+            "dnd" -> Sys.toggleDnd(c)
             "rot" -> Sys.toggleRotation(c)
             "vib" -> Sys.toggleVibrate(c)
             "sync" -> Sys.open(c, Settings.ACTION_SYNC_SETTINGS)
@@ -695,346 +706,151 @@ fun XosControlCenterV2(
     val airOn = s["air"] == true
     val vibOn = s["vib"] == true
     val silentOn = s["silent"] == true
-    val dndOn = s["dnd"] == true || activeFocus == VoidyFocusMode.DND
+    val dndOn = s["dnd"] == true
 
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .navigationBarsPadding()
-            .testTag("control_center_root")
-    ) {
-        // Cached downsampled blurred wallpaper backdrop (zero per-frame blur cost, 1:1 OriginOS 6 depth)
-        val cachedBmp = blurredBackdrop
-        if (cachedBmp != null && !cachedBmp.isRecycled) {
-            Image(
-                bitmap = cachedBmp.asImageBitmap(),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        alpha = (panelProgress * 1.15f).coerceIn(0f, 1f)
-                        compositingStrategy = CompositingStrategy.ModulateAlpha
+    Box(modifier = Modifier.fillMaxSize()) {
+        OriginOs6ReferencePanel(
+            softBackdrop = softBackdrop,
+            frostBackdrop = frostBackdrop,
+            panelProgress = panelProgress,
+            tiles = DEFAULT_ORIGIN_CC_TILES,
+            wifiOn = wifiOn,
+            cellOn = cellOn,
+            airOn = airOn,
+            vibOn = vibOn,
+            silentOn = silentOn,
+            dndOn = dndOn,
+            headsetConnected = headsetConnected,
+            volume = vol,
+            brightness = bri,
+            mediaTitle = mediaTitle,
+            mediaArt = mediaArt,
+            isPlaying = isMediaPlaying,
+            isTileOn = ::isTileOn,
+            isTileEnabled = { tileId ->
+                when (tileId) {
+                    "wallet" -> hasNfc
+                    "torch" -> hasFlash
+                    else -> true
+                }
+            },
+            tileActiveTint = ::tileActiveColor,
+            carrierLabel = carrierText,
+            networkType = netType,
+            batteryPct = batteryPct,
+            isCharging = isCharging,
+            isVolte = isVolte,
+            statusTick = tick,
+            onWifiClick = {
+                MotionCatalog.performHaptic(view, HapticCue.Tick)
+                val toggled = runCatching {
+                    @Suppress("DEPRECATION")
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+                        (c.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager).setWifiEnabled(!wifiOn)
+                        true
+                    } else false
+                }.getOrDefault(false)
+                if (!toggled) Sys.panel(c, Settings.Panel.ACTION_WIFI, Settings.ACTION_WIFI_SETTINGS)
+            },
+            onWifiLongPress = {
+                MotionCatalog.performHaptic(view, HapticCue.Tick)
+                miniPanel = CcMiniPanel.Wifi
+            },
+            onCellClick = {
+                MotionCatalog.performHaptic(view, HapticCue.Tick)
+                Sys.panel(c, Settings.Panel.ACTION_INTERNET_CONNECTIVITY, Settings.ACTION_DATA_ROAMING_SETTINGS)
+            },
+            onCellLongPress = {
+                MotionCatalog.performHaptic(view, HapticCue.Tick)
+                miniPanel = CcMiniPanel.MobileData
+            },
+            onAirClick = {
+                MotionCatalog.performHaptic(view, HapticCue.Tick)
+                runTileAction("air")
+            },
+            onOpenMedia = {
+                runCatching {
+                    mediaController?.sessionActivity?.send() ?: notifMedia?.pi?.send()
+                }
+            },
+            onCast = { Sys.open(c, Settings.ACTION_CAST_SETTINGS) },
+            onPrev = {
+                mediaController?.transportControls?.skipToPrevious()
+                    ?: Sys.media(c, KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+            },
+            onPlayPause = {
+                if (mediaController != null) {
+                    if (isMediaPlaying) mediaController.transportControls.pause()
+                    else mediaController.transportControls.play()
+                } else {
+                    Sys.media(c, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+                }
+            },
+            onNext = {
+                mediaController?.transportControls?.skipToNext()
+                    ?: Sys.media(c, KeyEvent.KEYCODE_MEDIA_NEXT)
+            },
+            onVibrateClick = {
+                MotionCatalog.performHaptic(view, HapticCue.Tick)
+                Sys.toggleVibrate(c)
+                tick++
+            },
+            onSilentClick = {
+                MotionCatalog.performHaptic(view, HapticCue.Tick)
+                Sys.toggleSilent(c)
+                tick++
+            },
+            onDndClick = {
+                MotionCatalog.performHaptic(view, HapticCue.Tick)
+                Sys.toggleDnd(c)
+                tick++
+            },
+            onVolumeChange = { next ->
+                vol = next
+                runCatching {
+                    val maxV = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                    am.setStreamVolume(AudioManager.STREAM_MUSIC, (next * maxV).roundToInt(), 0)
+                }
+            },
+            onVolumeLongPress = { miniPanel = CcMiniPanel.Volume },
+            onBrightnessChange = { next ->
+                bri = next
+                if (Settings.System.canWrite(c)) {
+                    runCatching {
+                        Settings.System.putInt(
+                            c.contentResolver,
+                            Settings.System.SCREEN_BRIGHTNESS,
+                            (next * 255).toInt().coerceIn(1, 255)
+                        )
                     }
-            )
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    Brush.verticalGradient(
-                        0f to Color(0x1C0B100D),
-                        0.48f to Color(0x100D1210),
-                        1f to Color(0x260A0D0C)
-                    )
-                )
+                } else {
+                    runCatching {
+                        c.window.attributes = c.window.attributes.also { a ->
+                            a.screenBrightness = next.coerceIn(0.02f, 1f)
+                        }
+                    }
+                }
+            },
+            onBrightnessDragEnd = {
+                if (!Settings.System.canWrite(c) && !brightnessPermPrompted) {
+                    brightnessPermPrompted = true
+                    Toast.makeText(
+                        c,
+                        "Long-press Brightness or allow Modify System Settings for global brightness",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            },
+            onBrightnessLongPress = { miniPanel = CcMiniPanel.Brightness },
+            onTileClick = { id ->
+                runTileAction(id)
+                tick++
+            },
+            onTileLongPress = { id, label ->
+                MotionCatalog.performHaptic(view, HapticCue.Tick)
+                miniPanel = CcMiniPanel.Tile(id, label)
+            }
         )
-        val availW = maxWidth.value.coerceAtLeast(320f)
-        val frameW = availW.coerceAtMost(420f)
-        val sc = frameW / 412f
-        val sideMargin = (28f * sc).dp
-        val cardGap = (20f * sc).dp
-        val contentW = (frameW.dp - sideMargin * 2)
-        val squareCardSide = (contentW - cardGap) / 2f
-        val tileGap = (16f * sc).dp
-        val tileSize = minOf((64f * sc).dp, (contentW - tileGap * 3f) / 4f)
-        val topCardH = squareCardSide
-        val midSectionH = (166f * sc).dp
-        val pillH = (midSectionH - (16f * sc).dp) / 2f
-
-        Column(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .width(frameW.dp)
-                .fillMaxHeight()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = sideMargin)
-                .padding(top = (44f * sc).dp, bottom = (28f * sc).dp),
-            verticalArrangement = Arrangement.spacedBy((22f * sc).dp)
-        ) {
-            // 1. OriginOS 6 Top Hero Row: Left 2x2 Connectivity Card | Right Media Player Card
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(topCardH),
-                horizontalArrangement = Arrangement.spacedBy(cardGap)
-            ) {
-                OriginConnectivityCard(
-                    wifiOn = wifiOn,
-                    cellOn = cellOn,
-                    airOn = airOn,
-                    staggerProgress = ccStagger(panelProgress, 0),
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
-                    onWifiClick = {
-                        MotionCatalog.performHaptic(view, HapticCue.Tick)
-                        val toggled = runCatching {
-                            @Suppress("DEPRECATION")
-                            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-                                (c.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager).setWifiEnabled(!wifiOn)
-                                true
-                            } else false
-                        }.getOrDefault(false)
-                        if (!toggled) Sys.panel(c, Settings.Panel.ACTION_WIFI, Settings.ACTION_WIFI_SETTINGS)
-                    },
-                    onWifiLongPress = {
-                        MotionCatalog.performHaptic(view, HapticCue.Tick)
-                        miniPanel = CcMiniPanel.Wifi
-                    },
-                    onCellClick = {
-                        MotionCatalog.performHaptic(view, HapticCue.Tick)
-                        Sys.panel(c, Settings.Panel.ACTION_INTERNET_CONNECTIVITY, Settings.ACTION_DATA_ROAMING_SETTINGS)
-                    },
-                    onCellLongPress = {
-                        MotionCatalog.performHaptic(view, HapticCue.Tick)
-                        miniPanel = CcMiniPanel.MobileData
-                    },
-                    onAirClick = {
-                        MotionCatalog.performHaptic(view, HapticCue.Tick)
-                        runTileAction("air")
-                    }
-                )
-
-                OriginMediaCard(
-                    title = mediaTitle,
-                    artwork = mediaArt,
-                    isPlaying = localPlaying,
-                    staggerProgress = ccStagger(panelProgress, 1),
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .testTag("cc_media_card"),
-                    onOpenMedia = {
-                        runCatching {
-                            mediaController?.sessionActivity?.send() ?: notifMedia?.pi?.send()
-                        }
-                    },
-                    onCast = { Sys.open(c, Settings.ACTION_CAST_SETTINGS) },
-                    onPrev = {
-                        mediaController?.transportControls?.skipToPrevious()
-                            ?: Sys.media(c, KeyEvent.KEYCODE_MEDIA_PREVIOUS)
-                    },
-                    onPlayPause = {
-                        localPlaying = !localPlaying
-                        if (mediaController != null) {
-                            if (localPlaying) mediaController.transportControls.play()
-                            else mediaController.transportControls.pause()
-                        } else {
-                            Sys.media(c, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
-                        }
-                    },
-                    onNext = {
-                        mediaController?.transportControls?.skipToNext()
-                            ?: Sys.media(c, KeyEvent.KEYCODE_MEDIA_NEXT)
-                    }
-                )
-            }
-
-            // 2. OriginOS 6 Middle Section: Left stacked pills (Vibrate/Mute + DND) | Right Volume & Brightness sliders
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(midSectionH),
-                horizontalArrangement = Arrangement.spacedBy(cardGap)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
-                    verticalArrangement = Arrangement.spacedBy((14f * sc).dp)
-                ) {
-                    OriginSplitSoundPill(
-                        vibOn = vibOn,
-                        silentOn = silentOn,
-                        staggerProgress = ccStagger(panelProgress, 2),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(pillH)
-                            .testTag("cc_split_sound_pill"),
-                        onVibrateClick = {
-                            MotionCatalog.performHaptic(view, HapticCue.Tick)
-                            Sys.toggleVibrate(c)
-                        },
-                        onSilentClick = {
-                            MotionCatalog.performHaptic(view, HapticCue.Tick)
-                            Sys.toggleSilent(c)
-                        }
-                    )
-
-                    OriginDndPill(
-                        dndOn = dndOn,
-                        staggerProgress = ccStagger(panelProgress, 3),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(pillH)
-                            .testTag("cc_focus_pill"),
-                        onClick = {
-                            MotionCatalog.performHaptic(view, HapticCue.Tick)
-                            Sys.toggleDnd(c)
-                            VoidyFocusStore.setMode(
-                                c,
-                                if (dndOn) VoidyFocusMode.OFF else VoidyFocusMode.DND
-                            )
-                        }
-                    )
-                }
-
-                Row(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight(),
-                    horizontalArrangement = Arrangement.spacedBy(cardGap)
-                ) {
-                    // Left slider: Volume (OriginOS 6 blue speaker icon inside crisp white fill)
-                    CcRefVerticalSlider(
-                        value = vol,
-                        onValueChange = { next ->
-                            vol = next
-                            val maxV = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-                            am.setStreamVolume(AudioManager.STREAM_MUSIC, (next * maxV).roundToInt(), 0)
-                        },
-                        icon = if (headsetConnected) Icons.Rounded.Headphones else Icons.AutoMirrored.Rounded.VolumeUp,
-                        iconTint = ORIGIN_BLUE,
-                        badgeColor = Color.White,
-                        isAutoBadge = false,
-                        contentDescription = if (headsetConnected) "Headphone Volume" else "Volume",
-                        staggerProgress = ccStagger(panelProgress, 2),
-                        onLongPress = { miniPanel = CcMiniPanel.Volume },
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .testTag("cc_volume_slider")
-                    )
-
-                    // Right slider: Brightness (exact OriginOS 6 charcoal sun-ring with 'A' inside milky white fill)
-                    CcRefVerticalSlider(
-                        value = bri,
-                        onValueChange = { next ->
-                            bri = next
-                            if (Settings.System.canWrite(c)) {
-                                Settings.System.putInt(
-                                    c.contentResolver,
-                                    Settings.System.SCREEN_BRIGHTNESS,
-                                    (next * 255).toInt().coerceIn(1, 255)
-                                )
-                            } else {
-                                c.window.attributes = c.window.attributes.also { a ->
-                                    a.screenBrightness = next.coerceIn(0.02f, 1f)
-                                }
-                            }
-                        },
-                        icon = Icons.Rounded.BrightnessAuto,
-                        iconTint = Color(0xFF434547),
-                        badgeColor = Color.White,
-                        isAutoBadge = true,
-                        contentDescription = "Brightness",
-                        staggerProgress = ccStagger(panelProgress, 3),
-                        onLongPress = { miniPanel = CcMiniPanel.Brightness },
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .testTag("cc_brightness_slider")
-                    )
-                }
-            }
-
-            // 3. OriginOS 6 Bottom 4x3 Labeled Circular Quick Toggle Grid
-            val originRows = remember { ORIGIN_OS6_TILES.chunked(4) }
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = (14f * sc).dp),
-                verticalArrangement = Arrangement.spacedBy((22f * sc).dp)
-            ) {
-                originRows.forEachIndexed { rowIdx, rowTiles ->
-                    key(rowIdx) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(tileGap),
-                            verticalAlignment = Alignment.Top
-                        ) {
-                            rowTiles.forEachIndexed { colIdx, tile ->
-                                key(tile.id) {
-                                    val flatIdx = rowIdx * 4 + colIdx
-                                    val isOn = isTileOn(tile.id)
-                                    val isDimmed = tile.id == "wallet" && !hasNfc
-                                    val activeCol = tileActiveColor(tile.id)
-                                    OriginRoundLabeledTile(
-                                        spec = tile,
-                                        isOn = isOn,
-                                        dimmed = isDimmed,
-                                        activeIconTint = activeCol,
-                                        tileSize = tileSize,
-                                        staggerProgress = ccStagger(panelProgress, 4 + flatIdx),
-                                        modifier = Modifier.weight(1f),
-                                        onClick = { runTileAction(tile.id) },
-                                        onLongPress = {
-                                            MotionCatalog.performHaptic(view, HapticCue.Tick)
-                                            miniPanel = CcMiniPanel.Tile(tile.id, tile.label)
-                                        }
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Subtle secondary controls placed cleanly below primary OriginOS 6 viewport
-            Spacer(Modifier.height((34f * sc).dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .alpha(0.68f),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .height(36.dp)
-                        .ccGlassSurface(GlassSlot.Pill, CircleShape, isTile = true)
-                        .clickable {
-                            MotionCatalog.performHaptic(view, HapticCue.Tick)
-                            val next = VoidOsStyleStore.cycleNext(c)
-                            Toast.makeText(c, "${next.label} style active", Toast.LENGTH_SHORT).show()
-                        }
-                        .padding(horizontal = 16.dp)
-                        .testTag("cc_os_style_cycle_pill"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = VoidOsStyleStore.current.label,
-                        color = Color.White.copy(alpha = 0.90f),
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-                Spacer(Modifier.width(10.dp))
-                Box(
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .height(36.dp)
-                        .ccGlassSurface(GlassSlot.Pill, CircleShape, isTile = true)
-                        .clickable {
-                            MotionCatalog.performHaptic(view, HapticCue.Tick)
-                            ccScope.launch { panel.settle(false) }
-                            ui.launch(AppEntry(OWN, "settings", "Settings", -1, 0))
-                        }
-                        .padding(horizontal = 16.dp)
-                        .testTag("cc_edit_button"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = "Settings",
-                        color = Color.White.copy(alpha = 0.90f),
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            }
-        }
 
         // 6. P4 Long-press Mini Quick Panel
         AnimatedVisibility(

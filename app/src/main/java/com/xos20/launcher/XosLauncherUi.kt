@@ -3504,16 +3504,21 @@ private val CAT = listOf("..X......X..", ".XXX....XXX.", ".XXXXXXXXXX.", "XXXXXX
 object Torch {
     val stateFlow = MutableStateFlow(false)
     var on by mutableStateOf(false)
-    fun toggle(ctx: Context) {
-        val cm = ctx.getSystemService(CameraManager::class.java)
-        val id = runCatching { cm.cameraIdList.firstOrNull { cm.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true } }.getOrNull() ?: return
-        runCatching {
+    fun hasFlash(ctx: Context): Boolean = runCatching {
+        ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH)
+    }.getOrDefault(false)
+    fun toggle(ctx: Context): Boolean {
+        if (!hasFlash(ctx)) return false
+        val cm = ctx.getSystemService(CameraManager::class.java) ?: return false
+        val id = runCatching { cm.cameraIdList.firstOrNull { cm.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true } }.getOrNull() ?: return false
+        return runCatching {
             val next = !on
             cm.setTorchMode(id, next)
             on = next
             stateFlow.value = next
             if (next) DynamicBarLiveSignals.unsuppress("torch_on")
-        }
+            true
+        }.getOrDefault(false)
     }
     fun turnOff(ctx: Context) {
         if (!on && !stateFlow.value) return
@@ -6710,19 +6715,48 @@ object Sys {
     fun airplane(c: Context) = Settings.Global.getInt(c.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) == 1
     fun location(c: Context) = runCatching { c.getSystemService(LocationManager::class.java).isLocationEnabled }.getOrDefault(false)
     fun rotation(c: Context) = Settings.System.getInt(c.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 1) == 1
-    fun silent(c: Context) = c.getSystemService(AudioManager::class.java).ringerMode != AudioManager.RINGER_MODE_NORMAL
-    fun vibrateOnly(c: Context) = runCatching { c.getSystemService(AudioManager::class.java).ringerMode == AudioManager.RINGER_MODE_VIBRATE }.getOrDefault(false)
+    fun silent(c: Context) = runCatching { c.getSystemService(AudioManager::class.java)?.ringerMode == AudioManager.RINGER_MODE_SILENT }.getOrDefault(false)
+    fun vibrateOnly(c: Context) = runCatching { c.getSystemService(AudioManager::class.java)?.ringerMode == AudioManager.RINGER_MODE_VIBRATE }.getOrDefault(false)
     fun toggleVibrate(c: Context) {
-        val a = c.getSystemService(AudioManager::class.java)
+        val a = c.getSystemService(AudioManager::class.java) ?: return
         runCatching {
             a.ringerMode = if (vibrateOnly(c)) AudioManager.RINGER_MODE_NORMAL else AudioManager.RINGER_MODE_VIBRATE
         }
     }
-    fun dnd(c: Context) = runCatching { c.getSystemService(NotificationManager::class.java).currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL }.getOrDefault(false)
-    fun toggleSilent(c: Context) { val a = c.getSystemService(AudioManager::class.java); runCatching { a.ringerMode = if (silent(c)) AudioManager.RINGER_MODE_NORMAL else AudioManager.RINGER_MODE_VIBRATE } }
-    fun toggleDnd(c: Context) { val nm = c.getSystemService(NotificationManager::class.java)
-        if (nm.isNotificationPolicyAccessGranted) nm.setInterruptionFilter(if (dnd(c)) NotificationManager.INTERRUPTION_FILTER_ALL else NotificationManager.INTERRUPTION_FILTER_PRIORITY) else open(c, Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS) }
-    fun toggleRotation(c: Context) { if (Settings.System.canWrite(c)) Settings.System.putInt(c.contentResolver, Settings.System.ACCELEROMETER_ROTATION, if (rotation(c)) 0 else 1) else c.startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:${c.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+    fun dnd(c: Context) = runCatching { c.getSystemService(NotificationManager::class.java)?.currentInterruptionFilter != NotificationManager.INTERRUPTION_FILTER_ALL }.getOrDefault(false)
+    fun toggleSilent(c: Context) {
+        val a = c.getSystemService(AudioManager::class.java) ?: return
+        val nm = c.getSystemService(NotificationManager::class.java)
+        if (!silent(c) && nm != null && !nm.isNotificationPolicyAccessGranted) {
+            runCatching { Toast.makeText(c, "Grant Do Not Disturb access to mute ringer", Toast.LENGTH_SHORT).show() }
+            open(c, Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+            return
+        }
+        runCatching {
+            a.ringerMode = if (silent(c)) AudioManager.RINGER_MODE_NORMAL else AudioManager.RINGER_MODE_SILENT
+        }
+    }
+    fun toggleDnd(c: Context) {
+        val nm = c.getSystemService(NotificationManager::class.java) ?: return
+        if (nm.isNotificationPolicyAccessGranted) {
+            runCatching {
+                nm.setInterruptionFilter(if (dnd(c)) NotificationManager.INTERRUPTION_FILTER_ALL else NotificationManager.INTERRUPTION_FILTER_PRIORITY)
+            }
+        } else {
+            runCatching { Toast.makeText(c, "Allow Do Not Disturb access to toggle DND", Toast.LENGTH_SHORT).show() }
+            open(c, Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
+        }
+    }
+    fun toggleRotation(c: Context) {
+        if (Settings.System.canWrite(c)) {
+            runCatching {
+                Settings.System.putInt(c.contentResolver, Settings.System.ACCELEROMETER_ROTATION, if (rotation(c)) 0 else 1)
+            }
+        } else {
+            runCatching { Toast.makeText(c, "Allow Modify System Settings for Auto-rotate", Toast.LENGTH_SHORT).show() }
+            runCatching { c.startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:${c.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        }
+    }
     fun media(c: Context, key: Int) { val a = c.getSystemService(AudioManager::class.java); a.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key)); a.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, key)) }
     fun powerSaver(c: Context): Boolean = runCatching { c.getSystemService(android.os.PowerManager::class.java)?.isPowerSaveMode == true }.getOrDefault(false)
     fun syncEnabled(): Boolean = runCatching { android.content.ContentResolver.getMasterSyncAutomatically() }.getOrDefault(false)
