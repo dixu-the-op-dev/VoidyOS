@@ -285,8 +285,8 @@ half4 main(float2 frag) {
     float lensDispPx = min(strength * 0.58, min(maxDist, min(minHalf * 0.44, 42.0))) * (k * 0.22 + rimCurve * 0.78) * wob;
     float2 disp = (-n + perp * (rimCurve * edgeCurl)) * lensDispPx;
 
-    float rimDispZone = pow(t, 2.35);
-    float chromaPx = min(chroma * 9.5, 2.4) * rimDispZone * depthEnable;
+    float rimDispZone = pow(t, 2.20);
+    float chromaPx = min(chroma * 11.5, 3.2) * rimDispZone * depthEnable;
     float2 maxCoord = size + float2(2.0 * pad);
     float2 samplePos = clamp(pos + disp, float2(0.0), maxCoord);
     float2 samplePosR = clamp(samplePos - n * chromaPx, float2(0.0), maxCoord);
@@ -602,7 +602,7 @@ fun Modifier.liquidGlass(config: LiquidGlassConfig = Glass.Default, shape: Corne
     val thicknessMul = eff.thicknessDp.coerceIn(0.25f, 3.0f)
     val effBlurDp = (eff.blurDp * kIntensity).coerceIn(0f, 44f)
     val effStrengthDp = (eff.strengthDp * (0.40f + 0.60f * kIntensity) * (0.75f + 0.25f * thicknessMul)).coerceIn(0f, 48f)
-    val effChroma = (eff.chroma * kIntensity).coerceIn(0f, 0.36f)
+    val effChroma = (eff.chroma * kIntensity).coerceIn(0f, 0.55f)
     val tint = eff.tint.copy(alpha = (eff.tint.alpha * eff.opacity * (0.60f + 0.40f * kIntensity)).coerceIn(0f, 0.96f))
     val (veilTop, veilBot) = remember(lum, uniformity, eff.dark, eff.opacity) {
         computeSingleColorGlassVeil(lum, uniformity, eff.dark, eff.opacity)
@@ -687,7 +687,7 @@ fun Modifier.liquidGlass(config: LiquidGlassConfig = Glass.Default, shape: Corne
                 )
             }
             drawRect(tint)
-            if (eff.dark || uniformity > 0.55f || lum < 0.38f) {
+            if (eff.dark || (eff.blurDp > 0.1f && (uniformity > 0.55f || lum < 0.38f))) {
                 drawRect(separationBrush)
             }
             drawContent()
@@ -863,6 +863,20 @@ private fun Modifier.glassRim(
         }
         if (thinWhiteRim) {
             drawOutline(outline, rim, style = rimStroke)
+        }
+        // Subtle RGB chromatic dispersion edge line for high-refraction optical glass (Clear/Bubble)
+        if (!c.dark && c.chroma > 0.12f && showContourGlow) {
+            val dispAlpha = (c.chroma * 0.24f * c.opacity).coerceIn(0.03f, 0.16f)
+            val dispBrush = Brush.linearGradient(
+                0.0f to Color(0xFF7DD3FC).copy(alpha = dispAlpha),
+                0.28f to Color(0xFFFDE68A).copy(alpha = dispAlpha * 0.7f),
+                0.52f to Color.Transparent,
+                0.76f to Color(0xFFFDA4AF).copy(alpha = dispAlpha * 0.8f),
+                1.0f to Color(0xFF67E8F9).copy(alpha = dispAlpha),
+                start = startOffset,
+                end = endOffset
+            )
+            drawOutline(outline, dispBrush, style = Stroke(width = 1.25.dp.toPx()))
         }
         if (separationStrokeCol != null) {
             drawOutline(outline, separationStrokeCol, style = separationStroke)
@@ -1060,7 +1074,7 @@ fun Modifier.inAppLiquidGlass(
     val thickMul = (config?.thicknessDp ?: 1f).coerceIn(0.25f, 3.0f)
     val reqBlurDp = if (config != null) {
         val raw = (config.blurDp * kInt).coerceIn(0f, 40f)
-        if (raw < 0.15f) 0f else (2.4f + raw * 0.85f).coerceIn(0f, 36f)
+        if (raw < 0.15f) 0f else raw.coerceIn(0f, 36f)
     } else 3.5f
     val microBlurFx = remember(
         useLiveLens,

@@ -144,6 +144,24 @@ object DynamicBarRouteLadder {
         return Triple(screenWPx to screenHPx, cutoutCenterPx, cutoutBottomPx)
     }
 
+    internal fun readCutoutCenterYPx(
+        ctx: Context,
+        wm: WindowManager
+    ): Int? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val cutout = wm.currentWindowMetrics.windowInsets.displayCutout
+            val topRect = cutout?.boundingRectTop
+            if (topRect != null && !topRect.isEmpty) {
+                return (topRect.top + topRect.bottom) / 2
+            }
+            val firstTop = cutout?.boundingRects?.firstOrNull { !it.isEmpty && it.top < 240 }
+            if (firstTop != null) {
+                return (firstTop.top + firstTop.bottom) / 2
+            }
+        }
+        return null
+    }
+
     internal fun measureTargetBarSizePx(
         ctx: Context,
         placement: BarPlacement,
@@ -197,6 +215,7 @@ object DynamicBarRouteLadder {
         style: DynamicBarStyleConfig = BarStylePrefs.load(ctx)
     ): Pair<Int, Int> {
         val (dims, cutoutCenterPx, cutoutBottomPx) = readScreenAndCutoutMetrics(ctx, wm)
+        val cutoutCenterYPx = readCutoutCenterYPx(ctx, wm)
         val (barWPx, barHPx) = measureTargetBarSizePx(ctx, placement, DynamicBarController.state.value, lifecycleState)
         val isActiveOrExpanded = lifecycleState == DynamicBarLifecycleState.TEMPORARY_NOTIFICATION ||
             lifecycleState == DynamicBarLifecycleState.PERSISTENT_ACTIVITY ||
@@ -211,7 +230,9 @@ object DynamicBarRouteLadder {
             followCutout = placement.followCutout,
             cutoutCenterPx = cutoutCenterPx,
             cutoutBottomPx = cutoutBottomPx,
-            isActiveOrExpanded = isActiveOrExpanded
+            isActiveOrExpanded = isActiveOrExpanded,
+            cutoutCenterYPx = cutoutCenterYPx,
+            isExpandedCard = lifecycleState == DynamicBarLifecycleState.EXPANDED
         )
         return res.leftPx to res.topPx
     }
@@ -287,11 +308,11 @@ internal class BarWindow(
         PixelFormat.TRANSLUCENT
     ).apply {
         gravity = Gravity.TOP or Gravity.START
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
             fitInsetsTypes = 0
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
     }
 
@@ -309,6 +330,7 @@ internal class BarWindow(
     ): Boolean {
         if (attached) return true
         val (dims, cPx, cBot) = DynamicBarRouteLadder.readScreenAndCutoutMetrics(ctx, wm)
+        val cutoutCenterYPx = DynamicBarRouteLadder.readCutoutCenterYPx(ctx, wm)
         val effCutoutCenter = cutoutCenterPx ?: cPx
         val effCutoutBottom = if (cutoutBottomPx > 0) cutoutBottomPx else cBot
         val origin = BarPlacementGeometry.computeOriginPx(
@@ -321,7 +343,9 @@ internal class BarWindow(
             followCutout = placement.followCutout,
             cutoutCenterPx = effCutoutCenter,
             cutoutBottomPx = effCutoutBottom,
-            isActiveOrExpanded = isActiveOrExpanded
+            isActiveOrExpanded = isActiveOrExpanded,
+            cutoutCenterYPx = cutoutCenterYPx,
+            isExpandedCard = DynamicBarController.lifecycleState.value == DynamicBarLifecycleState.EXPANDED
         )
         lp.width = wPx.coerceAtLeast(1)
         lp.height = hPx.coerceAtLeast(1)
@@ -346,6 +370,7 @@ internal class BarWindow(
     ) {
         if (!attached) return
         val (dims, cPx, cBot) = DynamicBarRouteLadder.readScreenAndCutoutMetrics(ctx, wm)
+        val cutoutCenterYPx = DynamicBarRouteLadder.readCutoutCenterYPx(ctx, wm)
         val effCutoutCenter = cutoutCenterPx ?: cPx
         val effCutoutBottom = if (cutoutBottomPx > 0) cutoutBottomPx else cBot
         val origin = BarPlacementGeometry.computeOriginPx(
@@ -358,7 +383,9 @@ internal class BarWindow(
             followCutout = placement.followCutout,
             cutoutCenterPx = effCutoutCenter,
             cutoutBottomPx = effCutoutBottom,
-            isActiveOrExpanded = isActiveOrExpanded
+            isActiveOrExpanded = isActiveOrExpanded,
+            cutoutCenterYPx = cutoutCenterYPx,
+            isExpandedCard = DynamicBarController.lifecycleState.value == DynamicBarLifecycleState.EXPANDED
         )
         val tw = wPx.coerceAtLeast(1)
         val th = hPx.coerceAtLeast(1)
@@ -512,6 +539,7 @@ class XosDynamicBarOverlayService : Service(), LifecycleOwner, SavedStateRegistr
             isForegrounded = true
             DynamicBarController.serviceRunning.value = true
         }
+        runCatching { CrossAppTorchController.start(this) }
 
         collectorJob = serviceScope.launch {
             combine(
@@ -848,6 +876,7 @@ class XosDynamicBarOverlayService : Service(), LifecycleOwner, SavedStateRegistr
         collectorJob?.cancel()
         detachOverlay()
         detachGlobalTriggers()
+        runCatching { CrossAppTorchController.stop() }
         DynamicBarController.serviceRunning.value = false
         serviceScope.cancel()
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
@@ -948,6 +977,17 @@ class XosDynamicBarAccessibilityService : AccessibilityService(), LifecycleOwner
         }
         if (pkg == "com.whatsapp" || pkg == "com.whatsapp.w4b") {
             tryFulfillPendingWhatsAppSend(this, pkg)
+        }
+        if (pkg.isNotBlank() && com.xos20.launcher.sidekick.SidekickOverlayPrefs.isOverlayEnabled(this)) {
+            val dm = resources.displayMetrics
+            runCatching {
+                com.xos20.launcher.sidekick.SidekickUiAnchorEngine.inspectRootWindow(
+                    root = rootInActiveWindow,
+                    pkg = pkg,
+                    screenW = dm.widthPixels,
+                    screenH = dm.heightPixels
+                )
+            }
         }
     }
 

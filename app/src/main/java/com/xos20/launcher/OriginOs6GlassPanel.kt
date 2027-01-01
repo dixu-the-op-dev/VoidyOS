@@ -151,11 +151,22 @@ internal fun Modifier.originFrosted(
         .clip(shape)
         .drawBehind {
             val frostBmp = glass.frost
+            var drewFrost = false
             if (frostBmp != null && glass.screen.width > 0 && glass.screen.height > 0) {
-                drawImage(
-                    image = frostBmp,
-                    dstOffset = IntOffset(-pos.x.toInt(), -pos.y.toInt()),
-                    dstSize = glass.screen
+                drewFrost = runCatching {
+                    drawImage(
+                        image = frostBmp,
+                        dstOffset = IntOffset(-pos.x.toInt(), -pos.y.toInt()),
+                        dstSize = glass.screen
+                    )
+                    true
+                }.getOrDefault(false)
+            }
+            if (!drewFrost) {
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.08f))
+                    )
                 )
             }
             drawRect(tint)
@@ -258,30 +269,45 @@ internal fun OriginOs6ReferencePanel(
             .testTag("control_center_root"),
         contentAlignment = Alignment.TopCenter
     ) {
-        // Full-screen soft blurred background (r=3, 3-pass) matching MainActivity_930355d0.kt
+        // Full-screen soft blurred background (r=3, 3-pass) with resilient frosted fallback
+        val clampedAlpha = (panelProgress * 1.1f).coerceIn(0.35f, 1f)
         if (softBackdrop != null) {
-            Canvas(
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                runCatching {
+                    drawImage(
+                        image = softBackdrop,
+                        dstSize = IntSize(
+                            size.width.toInt().coerceAtLeast(1),
+                            size.height.toInt().coerceAtLeast(1)
+                        ),
+                        alpha = clampedAlpha
+                    )
+                }
+            }
+        } else {
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer {
-                        alpha = (panelProgress * 1.1f).coerceIn(0f, 1f)
-                        compositingStrategy = CompositingStrategy.ModulateAlpha
-                    }
-            ) {
-                drawImage(
-                    image = softBackdrop,
-                    dstSize = IntSize(size.width.toInt().coerceAtLeast(1), size.height.toInt().coerceAtLeast(1))
-                )
-            }
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color(0xCC24302B),
+                                Color(0xCC1E2429),
+                                Color(0xCC2A2322)
+                            )
+                        )
+                    )
+            )
         }
         // Subtle atmospheric veil so white typography stays legible over any wallpaper
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.08f * panelProgress.coerceIn(0f, 1f)))
+                .background(Color.Black.copy(alpha = 0.10f * clampedAlpha))
         )
 
-        val u = minOf(maxWidth.value, 480f) / 756f
+        val safeWidth = maxWidth.value.coerceIn(320f, 480f)
+        val u = safeWidth / 756f
         CompositionLocalProvider(LocalOriginGlass provides OriginGlassContext(frostBackdrop, rootSize, u)) {
             Column(
                 modifier = Modifier

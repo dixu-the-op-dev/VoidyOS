@@ -118,7 +118,9 @@ object BarPlacementGeometry {
         cutoutCenterPx: Int?,
         cutoutBottomPx: Int,
         isActiveOrExpanded: Boolean,
-        marginPx: Int = 12
+        marginPx: Int = 12,
+        cutoutCenterYPx: Int? = null,
+        isExpandedCard: Boolean = false
     ): WindowOriginResult {
         val sw = screenWPx.coerceAtLeast(barWPx + marginPx * 2)
         val sh = screenHPx.coerceAtLeast(barHPx + 16)
@@ -132,13 +134,24 @@ object BarPlacementGeometry {
         }
         val left = rawLeft.coerceIn(marginPx, maxLeft)
 
-        val rawTop = (fy.coerceIn(0f, 1f) * maxTop).roundToInt()
-        val minActiveTop = if (isActiveOrExpanded && cutoutBottomPx > 0) {
-            cutoutBottomPx + marginPx
+        val top = if (followCutout && cutoutCenterYPx != null) {
+            if (isExpandedCard) {
+                // Expand slightly downward from the physical cutout without detaching far below it
+                val expandedTop = cutoutCenterYPx - (barHPx * 0.14f).roundToInt()
+                expandedTop.coerceIn(0, maxTop)
+            } else {
+                // Center capsule Y directly ON/OVER the physical camera cutout
+                (cutoutCenterYPx - (barHPx / 2)).coerceIn(0, maxTop)
+            }
         } else {
-            0
+            val rawTop = (fy.coerceIn(0f, 1f) * maxTop).roundToInt()
+            val minActiveTop = if (isActiveOrExpanded && cutoutBottomPx > 0) {
+                cutoutBottomPx + marginPx
+            } else {
+                0
+            }
+            rawTop.coerceIn(minActiveTop.coerceAtMost(maxTop), maxTop)
         }
-        val top = rawTop.coerceIn(minActiveTop.coerceAtMost(maxTop), maxTop)
 
         val effFx = if (maxLeft > marginPx) {
             ((left - marginPx).toFloat() / (maxLeft - marginPx).toFloat()).coerceIn(0f, 1f)

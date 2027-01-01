@@ -40,6 +40,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -68,11 +70,14 @@ import androidx.compose.material.icons.rounded.FlipCameraAndroid
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material.icons.rounded.TouchApp
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
@@ -82,6 +87,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -114,7 +120,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -130,6 +138,14 @@ import com.xos20.launcher.jarvis.SidekickWakeEventBus
 import com.xos20.launcher.liquidglass.GlassSlot
 import com.xos20.launcher.liquidglass.GlassTheme
 import com.xos20.launcher.liquidglass.liquidGlass
+import com.xos20.launcher.sidekick.MoraSkin
+import com.xos20.launcher.sidekick.RigCharacterType
+import com.xos20.launcher.sidekick.Sidekick3dRigCanvas
+import com.xos20.launcher.sidekick.SidekickAnimCatalog
+import com.xos20.launcher.sidekick.SidekickAnimCategory
+import com.xos20.launcher.sidekick.SidekickAnimClip
+import com.xos20.launcher.sidekick.SidekickVoiceEngine
+import com.xos20.launcher.sidekick.computeClampedPopupPosition
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -160,7 +176,11 @@ enum class SidekickPose(val id: String, val label: String) {
     AUTO("auto", "Auto"),
     IDLE("idle", "Idle"),
     WALK("walk", "Walk"),
+    RUN("run", "Run"),
     SIT_DOCK("sit_dock", "Sit Dock"),
+    DANCE("dance", "Dance"),
+    WAVE("wave", "Wave"),
+    SPIN("spin", "360°"),
     CHARGE_CHIBI("charge_chibi", "⚡ Chibi");
 
     companion object {
@@ -193,29 +213,33 @@ enum class SidekickAvatar(
     ANIME_3D_GIRL(
         id = "anime_3d_girl",
         displayName = "Mora",
-        subtitle = "3D Multi-Pose Mate",
+        subtitle = "3D CGI Companion",
         frontDrawableRes = R.drawable.img_mora_3d_idle,
-        backDrawableRes = null,
-        sideDrawableRes = null,
+        backDrawableRes = R.drawable.img_mora_3d_back,
+        sideDrawableRes = R.drawable.img_mora_3d_walk,
         fullBodyDrawableRes = R.drawable.img_mora_3d_idle,
         walkDrawableRes = R.drawable.img_mora_3d_walk,
         sitDrawableRes = R.drawable.img_mora_3d_sit,
         chibiChargeFrameA = R.drawable.img_mora_chibi_run_a,
         chibiChargeFrameB = R.drawable.img_mora_chibi_run_b,
-        happyDrawableRes = R.drawable.img_mora_wink,
+        happyDrawableRes = R.drawable.img_mora_3d_talk,
         portraitDrawableRes = R.drawable.img_mora_portrait,
         accentColor = Color(0xFFFF2D55)
     ),
     ROBLOX_AVATAR(
         id = "roblox_avatar",
         displayName = "Roblox Avatar",
-        subtitle = "3-Angle Spin View",
-        frontDrawableRes = R.drawable.img_sidekick_roblox_front,
-        backDrawableRes = R.drawable.img_sidekick_roblox_back,
-        sideDrawableRes = R.drawable.img_sidekick_roblox_side,
-        fullBodyDrawableRes = null,
-        happyDrawableRes = null,
-        portraitDrawableRes = R.drawable.img_sidekick_roblox_front,
+        subtitle = "3D CGI 360° Avatar",
+        frontDrawableRes = R.drawable.img_roblox_3d_idle,
+        backDrawableRes = R.drawable.img_roblox_3d_back,
+        sideDrawableRes = R.drawable.img_roblox_3d_walk,
+        fullBodyDrawableRes = R.drawable.img_roblox_3d_idle,
+        walkDrawableRes = R.drawable.img_roblox_3d_walk,
+        sitDrawableRes = R.drawable.img_roblox_3d_idle,
+        chibiChargeFrameA = R.drawable.img_roblox_3d_walk,
+        chibiChargeFrameB = R.drawable.img_roblox_3d_idle,
+        happyDrawableRes = R.drawable.img_roblox_3d_wave,
+        portraitDrawableRes = R.drawable.img_roblox_3d_idle,
         accentColor = Color(0xFF38BDF8)
     ),
     CYBER_ORB(
@@ -315,6 +339,9 @@ object SidekickAiStore {
     private const val KEY_SIZE_DP = "companion_size_dp"
     private const val KEY_OFFSET_X = "bubble_offset_x"
     private const val KEY_OFFSET_Y = "bubble_offset_y"
+    private const val KEY_MORA_SKIN = "mora_skin"
+    private const val KEY_ANIM_DEF_ID = "active_anim_def_id"
+    private const val KEY_JIGGLE_ENABLED = "jiggle_enabled"
 
     var selectedAvatar by mutableStateOf(SidekickAvatar.ANIME_3D_GIRL)
         private set
@@ -347,6 +374,20 @@ object SidekickAiStore {
     var summonedTemporarily by mutableStateOf(false)
         private set
     var happyPulseTick by mutableLongStateOf(0L)
+        private set
+    var tempAnimClip by mutableStateOf<SidekickAnimClip?>(null)
+        private set
+    var tempAnimUntilMs by mutableLongStateOf(0L)
+        private set
+    var customYawDeg by mutableFloatStateOf(0f)
+        private set
+    var moraSkin by mutableStateOf(MoraSkin.SILVER_WUTHERING)
+        private set
+    var activeAnimDefId by mutableStateOf<String?>(null)
+        private set
+    var jiggleEnabled by mutableStateOf(true)
+        private set
+    var jigglePulseSeq by mutableIntStateOf(0)
         private set
     var isDeviceCharging by mutableStateOf(false)
     var batteryPercent by mutableIntStateOf(100)
@@ -388,6 +429,10 @@ object SidekickAiStore {
         companionSizeDp = sp.getFloat(KEY_SIZE_DP, 138f).coerceIn(96f, 178f)
         bubbleOffsetX = sp.getFloat(KEY_OFFSET_X, 0f)
         bubbleOffsetY = sp.getFloat(KEY_OFFSET_Y, 0f)
+        val savedSkin = sp.getString(KEY_MORA_SKIN, MoraSkin.SILVER_WUTHERING.id)
+        moraSkin = MoraSkin.fromId(savedSkin)
+        activeAnimDefId = sp.getString(KEY_ANIM_DEF_ID, null)?.takeIf { it.isNotBlank() }
+        jiggleEnabled = sp.getBoolean(KEY_JIGGLE_ENABLED, true)
         loaded = true
         version++
     }
@@ -403,15 +448,84 @@ object SidekickAiStore {
 
     fun setPose(ctx: Context, pose: SidekickPose) {
         selectedPose = pose
-        prefs(ctx).edit().putString(KEY_POSE, pose.id).apply()
+        tempAnimClip = null
+        activeAnimDefId = null
+        prefs(ctx).edit()
+            .putString(KEY_POSE, pose.id)
+            .remove(KEY_ANIM_DEF_ID)
+            .apply()
         val line = when (pose) {
-            SidekickPose.AUTO -> "Free roaming mode!"
+            SidekickPose.AUTO -> "Free roaming 3D mode!"
             SidekickPose.IDLE -> "Standing ready~"
             SidekickPose.WALK -> "Going for a stroll!"
+            SidekickPose.RUN -> "Full sprint engaged!"
             SidekickPose.SIT_DOCK -> "Comfy seat on your dock!"
+            SidekickPose.DANCE -> "Check out these dance moves!"
+            SidekickPose.WAVE -> "Hiii! Waving at you!"
+            SidekickPose.SPIN -> "Spinning 360 degrees in 3D!"
             SidekickPose.CHARGE_CHIBI -> "Chibi charging zoom ⚡"
         }
-        triggerMood(if (pose == SidekickPose.CHARGE_CHIBI) SidekickMood.CHARGING else SidekickMood.IDLE, line)
+        triggerMood(
+            if (pose == SidekickPose.CHARGE_CHIBI) SidekickMood.CHARGING
+            else if (pose == SidekickPose.DANCE || pose == SidekickPose.WAVE) SidekickMood.VICTORY
+            else SidekickMood.IDLE,
+            line
+        )
+        version++
+    }
+
+    fun triggerTempAnim(clip: SidekickAnimClip, durationMs: Long = 4000L) {
+        tempAnimClip = clip
+        tempAnimUntilMs = System.currentTimeMillis() + durationMs
+        version++
+    }
+
+    fun clearExpiredTempAnim() {
+        if (tempAnimClip != null && System.currentTimeMillis() > tempAnimUntilMs) {
+            tempAnimClip = null
+            version++
+        }
+    }
+
+    fun setCustomYaw(yawDeg: Float) {
+        customYawDeg = ((yawDeg % 360f) + 360f) % 360f
+    }
+
+    fun setMoraSkin(ctx: Context, skin: MoraSkin) {
+        moraSkin = skin
+        prefs(ctx).edit().putString(KEY_MORA_SKIN, skin.id).apply()
+        triggerHappyPulse()
+        triggerMood(
+            SidekickMood.VICTORY,
+            if (skin == MoraSkin.SILVER_WUTHERING) "Silver-Pink Mora ready!" else "Classic Peach Mora ready!"
+        )
+        version++
+    }
+
+    fun setCatalogAnimation(ctx: Context, animDefId: String?) {
+        val clean = animDefId?.takeIf { it.isNotBlank() }
+        activeAnimDefId = clean
+        tempAnimClip = null
+        val editor = prefs(ctx).edit()
+        if (clean == null) editor.remove(KEY_ANIM_DEF_ID) else editor.putString(KEY_ANIM_DEF_ID, clean)
+        editor.apply()
+        if (clean != null) {
+            val def = SidekickAnimCatalog.byId(clean)
+            triggerHappyPulse()
+            triggerMood(
+                if (def.baseClip == SidekickAnimClip.CHARGE_CHIBI) SidekickMood.CHARGING
+                else if (def.baseClip == SidekickAnimClip.DANCE || def.baseClip == SidekickAnimClip.WAVE) SidekickMood.VICTORY
+                else SidekickMood.IDLE,
+                "Playing: ${def.label}"
+            )
+        }
+        version++
+    }
+
+    fun setJiggleEnabled(ctx: Context, enabled: Boolean) {
+        jiggleEnabled = enabled
+        prefs(ctx).edit().putBoolean(KEY_JIGGLE_ENABLED, enabled).apply()
+        if (enabled) triggerHappyPulse()
         version++
     }
 
@@ -509,6 +623,7 @@ object SidekickAiStore {
 
     fun triggerHappyPulse() {
         happyPulseTick = System.currentTimeMillis()
+        jigglePulseSeq++
     }
 
     fun toggleFlip() {
@@ -784,34 +899,50 @@ fun SidekickAvatarPortrait(
                 enableWakeTextMorph = false
             )
         } else {
-            val resolvedSpin = if (flippedToBack && spinIndex == 0 && avatar.hasMultiAngle) 2 else spinIndex
-            val drawRes = when {
-                happyExpression && avatar.happyDrawableRes != null -> avatar.happyDrawableRes
-                size <= 48.dp && avatar.portraitDrawableRes != null -> avatar.portraitDrawableRes
-                else -> avatar.drawableForSpin(resolvedSpin, happy = happyExpression) ?: avatar.frontDrawableRes!!
+            val rigType = if (avatar == SidekickAvatar.ROBLOX_AVATAR) {
+                RigCharacterType.ROBLOX_R15_3D
+            } else {
+                RigCharacterType.MORA_ANIME_3D
             }
-            val placeholder = if (isPreview) painterResource(drawRes) else null
+            val clip = when (mood) {
+                SidekickMood.LISTENING -> SidekickAnimClip.TALK
+                SidekickMood.BOOST -> SidekickAnimClip.RUN
+                SidekickMood.VICTORY -> SidekickAnimClip.WAVE
+                SidekickMood.CHARGING -> SidekickAnimClip.CHARGE_CHIBI
+                else -> SidekickAnimClip.IDLE
+            }
+            val spinYaw = if (avatar.hasMultiAngle) spinIndex.mod(3) * 78f else if (flippedToBack) 180f else 0f
             Box(
                 modifier = Modifier
                     .size(innerSize)
-                    .graphicsLayer {
-                        cameraDistance = 12f * density
-                        rotationY = swayYaw + flipDeg
-                    }
                     .clip(CircleShape)
-                    .background(Color(0xFF0D0F14))
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(moodColor.copy(alpha = 0.24f), Color(0xFF0D0F16))
+                        )
+                    )
                     .border(
                         width = if (size >= 84.dp) 1.5.dp else 1.dp,
                         color = Color.White.copy(alpha = 0.36f),
                         shape = CircleShape
-                    )
+                    ),
+                contentAlignment = Alignment.Center
             ) {
-                AsyncImage(
-                    model = drawRes,
-                    contentDescription = "${avatar.displayName} sidekick avatar",
-                    placeholder = placeholder,
-                    error = placeholder,
-                    contentScale = ContentScale.Crop,
+                Sidekick3dRigCanvas(
+                    character = rigType,
+                    animClip = clip,
+                    yawOverrideDeg = spinYaw,
+                    isSpeaking = SidekickVoiceEngine.isSpeaking,
+                    mouthOpen = SidekickVoiceEngine.mouthOpen,
+                    mouthViseme = SidekickVoiceEngine.mouthViseme,
+                    happyPulse = happyExpression,
+                    isCharging = mood == SidekickMood.CHARGING,
+                    showGroundShadow = size >= 72.dp,
+                    accentColor = avatar.accentColor,
+                    moraSkin = SidekickAiStore.moraSkin,
+                    animDefId = SidekickAiStore.activeAnimDefId,
+                    jiggleEnabled = SidekickAiStore.jiggleEnabled,
+                    jigglePulseSeq = SidekickAiStore.jigglePulseSeq,
                     modifier = Modifier.fillMaxSize()
                 )
             }
@@ -841,6 +972,28 @@ fun FloatingSidekickBubble(
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) { SidekickAiStore.ensureLoaded(ctx) }
+    val micPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            SidekickVoiceEngine.startListening(ctx)
+        } else {
+            SidekickVoiceEngine.speak(
+                ctx,
+                "Hey! I'm ${SidekickAiStore.selectedAvatar.displayName}! Allow mic access anytime to chat with me, or tap Dance and Wave!",
+                SidekickMood.VICTORY
+            )
+        }
+    }
+    fun startInlineTalk() {
+        val hasMic = ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        if (hasMic) {
+            SidekickVoiceEngine.startListening(ctx)
+        } else {
+            micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
 
     // Real Android charging & battery level receiver
     DisposableEffect(ctx) {
@@ -895,27 +1048,45 @@ fun FloatingSidekickBubble(
         }
     }
 
-    // Autonomous pose state machine (IDLE / WALK / SIT_DOCK / CHARGE_CHIBI)
+    // Clear expired temporary animations (Wave, Dance, Spin, Jump)
+    val tempClip = SidekickAiStore.tempAnimClip
+    LaunchedEffect(tempClip, SidekickAiStore.tempAnimUntilMs) {
+        if (tempClip != null) {
+            val remaining = (SidekickAiStore.tempAnimUntilMs - System.currentTimeMillis()).coerceAtLeast(0L)
+            if (remaining > 0L) delay(remaining)
+            SidekickAiStore.clearExpiredTempAnim()
+        }
+    }
+
+    // Autonomous pose state machine (works on BOTH 3D Mora and 3D Roblox!)
+    val isRigAvatar = avatar != SidekickAvatar.CYBER_ORB
     var autoPose by remember { mutableStateOf(SidekickPose.IDLE) }
-    val effectivePose = remember(SidekickAiStore.selectedPose, autoPose, SidekickAiStore.isDeviceCharging, has3dMora) {
+    val effectivePose = remember(SidekickAiStore.selectedPose, autoPose, SidekickAiStore.isDeviceCharging, isRigAvatar) {
         when {
-            !has3dMora -> SidekickPose.IDLE
+            !isRigAvatar -> SidekickPose.IDLE
             SidekickAiStore.selectedPose != SidekickPose.AUTO -> SidekickAiStore.selectedPose
             SidekickAiStore.isDeviceCharging -> SidekickPose.CHARGE_CHIBI
             else -> autoPose
         }
     }
-    val isChibiCharging = has3dMora && effectivePose == SidekickPose.CHARGE_CHIBI
-    val isSittingOnDock = has3dMora && effectivePose == SidekickPose.SIT_DOCK
-    val isWalkingPose = has3dMora && effectivePose == SidekickPose.WALK
+    val isChibiCharging = isRigAvatar && effectivePose == SidekickPose.CHARGE_CHIBI
+    val isSittingOnDock = isRigAvatar && effectivePose == SidekickPose.SIT_DOCK
+    val isWalkingPose = isRigAvatar && (effectivePose == SidekickPose.WALK || effectivePose == SidekickPose.RUN)
 
-    // Real 2-frame running cycle for the charging chibi!
-    var chibiFrameB by remember { mutableStateOf(false) }
-    LaunchedEffect(isChibiCharging, isPreview) {
-        if (!isChibiCharging || isPreview) return@LaunchedEffect
-        while (true) {
-            delay(205L)
-            chibiFrameB = !chibiFrameB
+    val activeAnimClip = remember(tempClip, effectivePose, SidekickVoiceEngine.isSpeaking) {
+        when {
+            SidekickVoiceEngine.isSpeaking -> SidekickAnimClip.TALK
+            tempClip != null -> tempClip
+            else -> when (effectivePose) {
+                SidekickPose.WALK -> SidekickAnimClip.WALK
+                SidekickPose.RUN -> SidekickAnimClip.RUN
+                SidekickPose.SIT_DOCK -> SidekickAnimClip.SIT_DOCK
+                SidekickPose.DANCE -> SidekickAnimClip.DANCE
+                SidekickPose.WAVE -> SidekickAnimClip.WAVE
+                SidekickPose.SPIN -> SidekickAnimClip.SPIN
+                SidekickPose.CHARGE_CHIBI -> SidekickAnimClip.CHARGE_CHIBI
+                else -> SidekickAnimClip.IDLE
+            }
         }
     }
 
@@ -1007,17 +1178,18 @@ fun FloatingSidekickBubble(
                 }
             }
 
-            if (SidekickAiStore.selectedPose == SidekickPose.WALK) {
+            if (SidekickAiStore.selectedPose == SidekickPose.WALK || SidekickAiStore.selectedPose == SidekickPose.RUN) {
+                val moveSpeedDp = if (SidekickAiStore.selectedPose == SidekickPose.RUN) 82.dp else 46.dp
                 while (true) {
                     val targetX = (minXPx + (maxXPx - minXPx) * (0.06f + Math.random().toFloat() * 0.88f))
                         .coerceIn(minXPx, maxXPx)
                     val delta = targetX - posX.value
                     if (abs(delta) > 20f) {
                         facingLeft = delta < 0f
-                        val ms = (abs(delta) / with(density) { 46.dp.toPx() } * 1000f).roundToInt().coerceIn(900, 3800)
+                        val ms = (abs(delta) / with(density) { moveSpeedDp.toPx() } * 1000f).roundToInt().coerceIn(700, 3800)
                         posX.animateTo(targetX, tween(ms, easing = FastOutSlowInEasing))
                     }
-                    delay(900L)
+                    delay(if (SidekickAiStore.selectedPose == SidekickPose.RUN) 260L else 900L)
                 }
             }
 
@@ -1025,6 +1197,7 @@ fun FloatingSidekickBubble(
                 return@LaunchedEffect
             }
 
+            var cycleStep = 0
             while (true) {
                 // Phase 1: Idle standing
                 autoPose = SidekickPose.IDLE
@@ -1043,10 +1216,15 @@ fun FloatingSidekickBubble(
                     SidekickAiStore.saveBubbleOffset(ctx, posX.value, posY.value)
                 }
 
-                // Phase 3: Sit perched on the dock with legs dangling downwards!
-                if (has3dMora && !isDragging && !showBubbleMenu) {
-                    autoPose = SidekickPose.SIT_DOCK
-                    delay((5000L..7600L).random())
+                // Phase 3: Rotate fun 3D animations (Sit perched on dock, Wave, Dance!)
+                if (isRigAvatar && !isDragging && !showBubbleMenu) {
+                    autoPose = when (cycleStep % 3) {
+                        0 -> SidekickPose.SIT_DOCK
+                        1 -> SidekickPose.DANCE
+                        else -> SidekickPose.WAVE
+                    }
+                    cycleStep++
+                    delay((4200L..6400L).random())
                 }
             }
         }
@@ -1109,7 +1287,14 @@ fun FloatingSidekickBubble(
         )
 
         val anchorOnRight = posX.value > (minXPx + maxXPx) * 0.5f
+        var popupSize by remember { mutableStateOf(IntSize.Zero) }
+        val marginPx = with(density) { 10.dp.toPx() }
+        val gapPx = with(density) { 8.dp.toPx() }
+        val topSafePx = with(density) { 44.dp.toPx() }
+        val popupMaxWidthDp = (maxWidth - 20.dp).coerceAtLeast(180.dp)
+        val hasOverlay = line != null || showBubbleMenu
 
+        // Mora 3D Companion Stage (draggable, anchored directly inside screen bounds)
         Box(
             modifier = Modifier
                 .offset {
@@ -1156,7 +1341,7 @@ fun FloatingSidekickBubble(
                 .testTag("floating_sidekick_bubble")
         ) {
             Column(
-                horizontalAlignment = if (anchorOnRight) Alignment.End else Alignment.Start,
+                horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 // Tiny charging battery chip when chibi is sprinting
@@ -1181,115 +1366,6 @@ fun FloatingSidekickBubble(
                     }
                 }
 
-                // Speech bubble
-                AnimatedVisibility(
-                    visible = line != null,
-                    enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.86f),
-                    exit = fadeOut(tween(180)) + scaleOut(targetScale = 0.90f)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .widthIn(max = 196.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(Color(0xEA0C0F16))
-                            .border(
-                                1.dp,
-                                (if (isChibiCharging) Color(0xFF34C759) else avatar.accentColor).copy(alpha = 0.78f),
-                                RoundedCornerShape(16.dp)
-                            )
-                            .padding(horizontal = 10.dp, vertical = 7.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (has3dMora && avatar.happyDrawableRes != null && isHappyFlash) {
-                            Image(
-                                painter = painterResource(avatar.happyDrawableRes),
-                                contentDescription = "Mora wink",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .size(26.dp)
-                                    .clip(CircleShape)
-                                    .border(1.dp, avatar.accentColor, CircleShape)
-                            )
-                        }
-                        Text(
-                            text = line.orEmpty(),
-                            color = Color.White,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                // Quick action pill menu
-                AnimatedVisibility(
-                    visible = showBubbleMenu,
-                    enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.9f),
-                    exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.9f)
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(Color(0xEE11151E))
-                            .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape)
-                            .padding(horizontal = 4.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        IconButton(onClick = {
-                            showBubbleMenu = false
-                            SidekickAiStore.triggerMood(SidekickMood.LISTENING)
-                            onOpenJarvisVoice()
-                        }) {
-                            Icon(Icons.Rounded.Mic, "Talk to Sidekick", tint = Color(0xFF38BDF8), modifier = Modifier.size(18.dp))
-                        }
-                        if (has3dMora) {
-                            IconButton(onClick = {
-                                SidekickAiStore.cyclePose(ctx)
-                            }) {
-                                Icon(Icons.Rounded.AutoAwesome, "Next Pose", tint = Color(0xFFFACC15), modifier = Modifier.size(18.dp))
-                            }
-                        }
-                        IconButton(onClick = {
-                            showBubbleMenu = false
-                            SidekickAiStore.triggerMood(SidekickMood.BOOST)
-                            onOpenArena()
-                        }) {
-                            Icon(Icons.Rounded.SportsEsports, "Open Arena", tint = Color(0xFFFF2D55), modifier = Modifier.size(18.dp))
-                        }
-                        IconButton(onClick = {
-                            SidekickAiStore.setPatrolEnabled(ctx, !SidekickAiStore.patrolEnabled)
-                        }) {
-                            Icon(
-                                if (SidekickAiStore.patrolEnabled) Icons.Rounded.DirectionsWalk else Icons.Rounded.Pause,
-                                "Toggle Walk",
-                                tint = Color.White,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        if (avatar.hasMultiAngle || avatar.hasBackView) {
-                            IconButton(onClick = { SidekickAiStore.cycleRobloxSpin() }) {
-                                Icon(Icons.Rounded.FlipCameraAndroid, "Spin Avatar", tint = Color(0xFF38BDF8), modifier = Modifier.size(18.dp))
-                            }
-                        }
-                        IconButton(onClick = {
-                            showBubbleMenu = false
-                            SidekickAiStore.showStudioDialog = true
-                        }) {
-                            Icon(Icons.Rounded.Settings, "Sidekick Studio", tint = Color.White, modifier = Modifier.size(18.dp))
-                        }
-                        if (SidekickAiStore.triggerMode != SidekickTriggerMode.ALWAYS) {
-                            IconButton(onClick = {
-                                showBubbleMenu = false
-                                SidekickAiStore.dismissSummoned()
-                            }) {
-                                Icon(Icons.Rounded.Close, "Dismiss", tint = Color.White.copy(alpha = 0.78f), modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    }
-                }
-
                 // 3D Companion Character Stage
                 Box(
                     modifier = Modifier
@@ -1304,6 +1380,7 @@ fun FloatingSidekickBubble(
                             indication = null,
                             onClick = {
                                 MotionCatalog.performHaptic(view, HapticCue.Tick)
+                                VoidyUiSfx.play(ctx, VoidySfx.POP)
                                 SidekickAiStore.triggerHappyPulse()
                                 SidekickAiStore.triggerMood(
                                     if (isChibiCharging) SidekickMood.CHARGING else SidekickMood.VICTORY
@@ -1348,44 +1425,25 @@ fun FloatingSidekickBubble(
                         }
                     }
 
-                    // Electric speed-lines behind the sprinting charging chibi!
-                    if (isChibiCharging) {
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            val dir = if (facingLeft) 1f else -1f
-                            val baseX = if (facingLeft) size.width * 0.85f else size.width * 0.15f
-                            val ys = listOf(0.55f, 0.72f, 0.86f)
-                            ys.forEachIndexed { i, yf ->
-                                val len = (18f + (if (chibiFrameB) i * 6f else (2 - i) * 7f))
-                                drawLine(
-                                    color = if (i % 2 == 0) Color(0xFF34C759).copy(alpha = 0.75f) else Color(0xFF00E5FF).copy(alpha = 0.65f),
-                                    start = Offset(baseX, size.height * yf),
-                                    end = Offset(baseX + dir * len, size.height * yf),
-                                    strokeWidth = 3f,
-                                    cap = StrokeCap.Round
-                                )
-                            }
-                        }
-                    }
-
-                    if (has3dMora) {
-                        val spriteRes = when (effectivePose) {
-                            SidekickPose.CHARGE_CHIBI -> if (chibiFrameB) avatar.chibiChargeFrameB!! else avatar.chibiChargeFrameA!!
-                            SidekickPose.SIT_DOCK -> avatar.sitDrawableRes!!
-                            SidekickPose.WALK -> avatar.walkDrawableRes!!
-                            else -> avatar.fullBodyDrawableRes!!
-                        }
-                        val flipX = when (effectivePose) {
-                            SidekickPose.WALK, SidekickPose.CHARGE_CHIBI -> if (facingLeft) 1f else -1f
-                            else -> 1f
-                        }
-                        Image(
-                            painter = painterResource(spriteRes),
-                            contentDescription = "Mora 3D Desktop Mate (${effectivePose.label})",
-                            contentScale = ContentScale.Fit,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(bottom = if (isSittingOnDock) 0.dp else 3.dp)
-                                .graphicsLayer { scaleX = flipX }
+                    if (isRigAvatar) {
+                        Sidekick3dRigCanvas(
+                            character = if (avatar == SidekickAvatar.ROBLOX_AVATAR) RigCharacterType.ROBLOX_R15_3D else RigCharacterType.MORA_ANIME_3D,
+                            animClip = activeAnimClip,
+                            yawOverrideDeg = SidekickAiStore.customYawDeg,
+                            autoSpin = activeAnimClip == SidekickAnimClip.SPIN,
+                            facingLeft = facingLeft,
+                            isSpeaking = SidekickVoiceEngine.isSpeaking,
+                            mouthOpen = SidekickVoiceEngine.mouthOpen,
+                            mouthViseme = SidekickVoiceEngine.mouthViseme,
+                            happyPulse = isHappyFlash,
+                            isCharging = isChibiCharging,
+                            showGroundShadow = !isSittingOnDock,
+                            accentColor = avatar.accentColor,
+                            moraSkin = SidekickAiStore.moraSkin,
+                            animDefId = SidekickAiStore.activeAnimDefId,
+                            jiggleEnabled = SidekickAiStore.jiggleEnabled,
+                            jigglePulseSeq = SidekickAiStore.jigglePulseSeq,
+                            modifier = Modifier.fillMaxSize()
                         )
                     } else {
                         Box(modifier = Modifier.align(Alignment.Center)) {
@@ -1443,6 +1501,176 @@ fun FloatingSidekickBubble(
                                 .background(Color(0xFF34C759))
                                 .border(1.dp, Color.White, CircleShape)
                         )
+                    }
+                }
+            }
+        }
+
+        // Screen-safe clamped sibling overlay for speech bubble & expanded action menu (NEVER clips off-screen!)
+        if (hasOverlay) {
+            val clamped = computeClampedPopupPosition(
+                anchorXPx = posX.value,
+                anchorYPx = posY.value + hopAnim.value,
+                anchorWidthPx = spriteWidthPx,
+                anchorHeightPx = spriteHeightPx,
+                popupWidthPx = popupSize.width.toFloat().coerceAtLeast(1f),
+                popupHeightPx = popupSize.height.toFloat().coerceAtLeast(1f),
+                containerWidthPx = widthPx,
+                containerHeightPx = heightPx,
+                marginPx = marginPx,
+                gapPx = gapPx,
+                topSafePx = topSafePx
+            )
+            Column(
+                modifier = Modifier
+                    .onSizeChanged { popupSize = it }
+                    .offset { IntOffset(clamped.xPx, clamped.yPx) }
+                    .widthIn(max = popupMaxWidthDp)
+                    .testTag("sidekick_expanded_overlay"),
+                horizontalAlignment = if (anchorOnRight) Alignment.End else Alignment.Start,
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                AnimatedVisibility(
+                    visible = line != null,
+                    enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.86f),
+                    exit = fadeOut(tween(180)) + scaleOut(targetScale = 0.90f)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .widthIn(max = popupMaxWidthDp.coerceAtMost(240.dp))
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(Color(0xEA0C0F16))
+                            .border(
+                                1.dp,
+                                (if (isChibiCharging) Color(0xFF34C759) else avatar.accentColor).copy(alpha = 0.78f),
+                                RoundedCornerShape(16.dp)
+                            )
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (has3dMora && isHappyFlash) {
+                            Box(
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .clip(CircleShape)
+                                    .background(avatar.accentColor.copy(alpha = 0.24f))
+                                    .border(1.dp, avatar.accentColor, CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = "Happy pulse",
+                                    tint = avatar.accentColor,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = line.orEmpty(),
+                            color = Color.White,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                AnimatedVisibility(
+                    visible = showBubbleMenu,
+                    enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.9f),
+                    exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.9f)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .widthIn(max = popupMaxWidthDp)
+                            .clip(CircleShape)
+                            .background(Color(0xEE11151E))
+                            .border(1.dp, Color.White.copy(alpha = 0.28f), CircleShape)
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        IconButton(onClick = {
+                            MotionCatalog.performHaptic(view, HapticCue.Tick)
+                            VoidyUiSfx.play(ctx, VoidySfx.TICK)
+                            showBubbleMenu = false
+                            startInlineTalk()
+                        }) {
+                            Icon(
+                                Icons.Rounded.Mic,
+                                "Talk to ${avatar.displayName}",
+                                tint = if (SidekickVoiceEngine.isListening) Color(0xFFFF2D55) else Color(0xFF38BDF8),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        if (isRigAvatar) {
+                            IconButton(onClick = {
+                                MotionCatalog.performHaptic(view, HapticCue.Tick)
+                                VoidyUiSfx.play(ctx, VoidySfx.POP)
+                                SidekickAiStore.cyclePose(ctx)
+                            }) {
+                                Icon(Icons.Rounded.AutoAwesome, "Next Animation", tint = Color(0xFFFACC15), modifier = Modifier.size(18.dp))
+                            }
+                        }
+                        IconButton(onClick = {
+                            MotionCatalog.performHaptic(view, HapticCue.Tick)
+                            VoidyUiSfx.play(ctx, VoidySfx.CHIME)
+                            showBubbleMenu = false
+                            SidekickAiStore.triggerTempAnim(SidekickAnimClip.DANCE, 5500L)
+                            SidekickVoiceEngine.speak(ctx, "Time to dance!", SidekickMood.VICTORY)
+                        }) {
+                            Icon(Icons.Rounded.Bolt, "Dance", tint = Color(0xFF34C759), modifier = Modifier.size(18.dp))
+                        }
+                        IconButton(onClick = {
+                            MotionCatalog.performHaptic(view, HapticCue.Confirm)
+                            VoidyUiSfx.play(ctx, VoidySfx.WHOOSH)
+                            showBubbleMenu = false
+                            SidekickAiStore.triggerMood(SidekickMood.BOOST)
+                            onOpenArena()
+                        }) {
+                            Icon(Icons.Rounded.SportsEsports, "Open Arena", tint = Color(0xFFFF2D55), modifier = Modifier.size(18.dp))
+                        }
+                        IconButton(onClick = {
+                            MotionCatalog.performHaptic(view, HapticCue.Tick)
+                            VoidyUiSfx.play(ctx, VoidySfx.TICK)
+                            SidekickAiStore.setPatrolEnabled(ctx, !SidekickAiStore.patrolEnabled)
+                        }) {
+                            Icon(
+                                if (SidekickAiStore.patrolEnabled) Icons.Rounded.DirectionsWalk else Icons.Rounded.Pause,
+                                "Toggle Walk",
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        if (isRigAvatar) {
+                            IconButton(onClick = {
+                                MotionCatalog.performHaptic(view, HapticCue.Tick)
+                                VoidyUiSfx.play(ctx, VoidySfx.SWIPE)
+                                SidekickAiStore.triggerTempAnim(SidekickAnimClip.SPIN, 4200L)
+                            }) {
+                                Icon(Icons.Rounded.FlipCameraAndroid, "Spin 360°", tint = Color(0xFF38BDF8), modifier = Modifier.size(18.dp))
+                            }
+                        }
+                        IconButton(onClick = {
+                            MotionCatalog.performHaptic(view, HapticCue.Confirm)
+                            VoidyUiSfx.play(ctx, VoidySfx.CHIME)
+                            showBubbleMenu = false
+                            SidekickAiStore.showStudioDialog = true
+                        }) {
+                            Icon(Icons.Rounded.Settings, "Sidekick Studio", tint = Color.White, modifier = Modifier.size(18.dp))
+                        }
+                        if (SidekickAiStore.triggerMode != SidekickTriggerMode.ALWAYS) {
+                            IconButton(onClick = {
+                                MotionCatalog.performHaptic(view, HapticCue.Tick)
+                                VoidyUiSfx.play(ctx, VoidySfx.TICK)
+                                showBubbleMenu = false
+                                SidekickAiStore.dismissSummoned()
+                            }) {
+                                Icon(Icons.Rounded.Close, "Dismiss", tint = Color.White.copy(alpha = 0.78f), modifier = Modifier.size(18.dp))
+                            }
+                        }
                     }
                 }
             }
@@ -1603,13 +1831,18 @@ fun SidekickStudioDialog(
                     ) {
                         Box(
                             modifier = Modifier
-                                .height(176.dp)
+                                .height(210.dp)
+                                .fillMaxWidth()
+                                .pointerInput(active) {
+                                    detectHorizontalDragGestures { change, dragAmount ->
+                                        change.consume()
+                                        SidekickAiStore.setCustomYaw(SidekickAiStore.customYawDeg + dragAmount * 0.7f)
+                                    }
+                                }
                                 .clickable {
                                     MotionCatalog.performHaptic(view, HapticCue.Tick)
-                                    if (active.has3dPoses) {
+                                    if (active != SidekickAvatar.CYBER_ORB) {
                                         SidekickAiStore.cyclePose(ctx)
-                                    } else if (active.hasMultiAngle) {
-                                        SidekickAiStore.cycleRobloxSpin()
                                     } else {
                                         val nextMood = SidekickMood.entries[(mood.ordinal + 1) % SidekickMood.entries.size]
                                         SidekickAiStore.triggerMood(nextMood)
@@ -1618,25 +1851,38 @@ fun SidekickStudioDialog(
                                 .testTag("sidekick_stage_avatar"),
                             contentAlignment = Alignment.Center
                         ) {
-                            if (active.has3dPoses) {
-                                val res = when (currentPose) {
-                                    SidekickPose.WALK -> active.walkDrawableRes!!
-                                    SidekickPose.SIT_DOCK -> active.sitDrawableRes!!
-                                    SidekickPose.CHARGE_CHIBI -> if (stageChibiFlip) active.chibiChargeFrameB!! else active.chibiChargeFrameA!!
-                                    else -> active.fullBodyDrawableRes!!
+                            if (active != SidekickAvatar.CYBER_ORB) {
+                                val studioClip = when {
+                                    SidekickVoiceEngine.isSpeaking -> SidekickAnimClip.TALK
+                                    currentPose == SidekickPose.WALK -> SidekickAnimClip.WALK
+                                    currentPose == SidekickPose.RUN -> SidekickAnimClip.RUN
+                                    currentPose == SidekickPose.SIT_DOCK -> SidekickAnimClip.SIT_DOCK
+                                    currentPose == SidekickPose.DANCE -> SidekickAnimClip.DANCE
+                                    currentPose == SidekickPose.WAVE -> SidekickAnimClip.WAVE
+                                    currentPose == SidekickPose.SPIN -> SidekickAnimClip.SPIN
+                                    currentPose == SidekickPose.CHARGE_CHIBI -> SidekickAnimClip.CHARGE_CHIBI
+                                    else -> SidekickAnimClip.IDLE
                                 }
-                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Image(
-                                        painter = painterResource(res),
-                                        contentDescription = "Mora 3D pose preview",
-                                        contentScale = ContentScale.Fit,
-                                        modifier = Modifier.height(if (currentPose == SidekickPose.CHARGE_CHIBI) 138.dp else 166.dp)
-                                    )
-                                }
+                                Sidekick3dRigCanvas(
+                                    character = if (active == SidekickAvatar.ROBLOX_AVATAR) RigCharacterType.ROBLOX_R15_3D else RigCharacterType.MORA_ANIME_3D,
+                                    animClip = studioClip,
+                                    yawOverrideDeg = SidekickAiStore.customYawDeg,
+                                    autoSpin = studioClip == SidekickAnimClip.SPIN,
+                                    isSpeaking = SidekickVoiceEngine.isSpeaking,
+                                    mouthOpen = SidekickVoiceEngine.mouthOpen,
+                                    mouthViseme = SidekickVoiceEngine.mouthViseme,
+                                    isCharging = currentPose == SidekickPose.CHARGE_CHIBI,
+                                    accentColor = active.accentColor,
+                                    moraSkin = SidekickAiStore.moraSkin,
+                                    animDefId = SidekickAiStore.activeAnimDefId,
+                                    jiggleEnabled = SidekickAiStore.jiggleEnabled,
+                                    jigglePulseSeq = SidekickAiStore.jigglePulseSeq,
+                                    modifier = Modifier.fillMaxSize()
+                                )
                             } else {
                                 SidekickAvatarPortrait(
                                     avatar = active,
-                                    size = 142.dp,
+                                    size = 148.dp,
                                     mood = mood,
                                     flippedToBack = SidekickAiStore.flippedToBack,
                                     spinIndex = SidekickAiStore.robloxSpinIndex,
@@ -1644,6 +1890,12 @@ fun SidekickStudioDialog(
                                 )
                             }
                         }
+
+                        Text(
+                            text = if (active != SidekickAvatar.CYBER_ORB) "Drag sideways to rotate 360° • Tap for next animation" else "Tap to cycle mood",
+                            color = Color.White.copy(alpha = 0.56f),
+                            fontSize = 10.sp
+                        )
 
                         Box(
                             modifier = Modifier
@@ -1666,72 +1918,77 @@ fun SidekickStudioDialog(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (active.hasMultiAngle || active.hasBackView) {
-                                val angleName = when (SidekickAiStore.robloxSpinIndex.mod(3)) {
-                                    1 -> "Side View"
-                                    2 -> "Back View"
-                                    else -> "Front View"
-                                }
-                                Row(
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .clip(CircleShape)
-                                        .background(Color.White.copy(alpha = 0.14f))
-                                        .clickable {
-                                            MotionCatalog.performHaptic(view, HapticCue.Tick)
-                                            SidekickAiStore.cycleRobloxSpin()
+                            // Inline TALK button with live mouth lip-sync (stays right here — does NOT launch Jarvis!)
+                            Row(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(CircleShape)
+                                    .background(active.accentColor.copy(alpha = 0.30f))
+                                    .border(1.dp, active.accentColor.copy(alpha = 0.85f), CircleShape)
+                                    .clickable {
+                                        MotionCatalog.performHaptic(view, HapticCue.Tick)
+                                        if (hasMicPermission) {
+                                            SidekickVoiceEngine.startListening(ctx)
+                                        } else {
+                                            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                                         }
-                                        .padding(horizontal = 12.dp, vertical = 8.dp)
-                                        .testTag("sidekick_flip_button"),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Icon(Icons.Rounded.FlipCameraAndroid, null, tint = Color.White, modifier = Modifier.size(15.dp))
-                                    Text(angleName, color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
-                                }
+                                    }
+                                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                                    .testTag("sidekick_talk_inline_button"),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(Icons.Rounded.Mic, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                Text(
+                                    text = if (SidekickVoiceEngine.isListening) "Listening..." else "Talk",
+                                    color = Color.White,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
                             Row(
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
                                     .clip(CircleShape)
-                                    .background(active.accentColor.copy(alpha = 0.24f))
-                                    .border(0.8.dp, active.accentColor.copy(alpha = 0.7f), CircleShape)
+                                    .background(Color.White.copy(alpha = 0.14f))
                                     .clickable {
                                         MotionCatalog.performHaptic(view, HapticCue.Tick)
-                                        SidekickAiStore.triggerMood(SidekickMood.BOOST)
+                                        SidekickVoiceEngine.speak(
+                                            ctx,
+                                            "Hi! I'm ${active.displayName}, live in 3D with full lip-sync animation!",
+                                            SidekickMood.VICTORY
+                                        )
                                     }
                                     .padding(horizontal = 12.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
-                                Icon(Icons.Rounded.Bolt, null, tint = active.accentColor, modifier = Modifier.size(15.dp))
-                                Text("Boost", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                Icon(Icons.Rounded.AutoAwesome, null, tint = Color(0xFFFACC15), modifier = Modifier.size(15.dp))
+                                Text("Say Hi", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                             }
                             if (onOpenJarvisVoice != null) {
                                 Row(
                                     modifier = Modifier
                                         .minimumInteractiveComponentSize()
                                         .clip(CircleShape)
-                                        .background(Color(0xFF0EA5E9).copy(alpha = 0.25f))
-                                        .border(0.8.dp, Color(0xFF38BDF8).copy(alpha = 0.7f), CircleShape)
+                                        .background(Color.White.copy(alpha = 0.08f))
+                                        .border(0.7.dp, Color.White.copy(alpha = 0.22f), CircleShape)
                                         .clickable {
                                             onDismiss()
                                             onOpenJarvisVoice()
                                         }
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.Rounded.Mic, null, tint = Color(0xFF38BDF8), modifier = Modifier.size(15.dp))
-                                    Text("Talk", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                    Text("Jarvis", color = Color.White.copy(alpha = 0.72f), fontSize = 10.5.sp, fontWeight = FontWeight.Medium)
                                 }
                             }
                         }
                     }
                 }
 
-                // 3D Mora Pose Selector (Auto, Idle, Walk, Sit Dock, Chibi Charge!)
-                if (active.has3dPoses) {
+                // Full 3D Animation Clip Selector (works on BOTH Mora & Roblox!)
+                if (active != SidekickAvatar.CYBER_ORB) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1741,22 +1998,23 @@ fun SidekickStudioDialog(
                         verticalArrangement = Arrangement.spacedBy(7.dp)
                     ) {
                         Text(
-                            text = "MORA 3D POSE",
+                            text = "${active.displayName.uppercase()} 3D ANIMATIONS",
                             color = Color.White.copy(alpha = 0.62f),
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 1.2.sp
                         )
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             SidekickPose.entries.forEach { pose ->
                                 val selected = currentPose == pose
                                 val chipAccent = if (pose == SidekickPose.CHARGE_CHIBI) Color(0xFF34C759) else active.accentColor
                                 Box(
                                     modifier = Modifier
-                                        .weight(1f)
                                         .minimumInteractiveComponentSize()
                                         .clip(RoundedCornerShape(11.dp))
                                         .background(if (selected) chipAccent.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.07f))
@@ -1769,19 +2027,274 @@ fun SidekickStudioDialog(
                                             MotionCatalog.performHaptic(view, HapticCue.Tick)
                                             SidekickAiStore.setPose(ctx, pose)
                                         }
-                                        .padding(vertical = 8.dp, horizontal = 2.dp)
+                                        .padding(vertical = 8.dp, horizontal = 12.dp)
                                         .testTag("sidekick_pose_${pose.id}"),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
                                         text = pose.label,
                                         color = if (selected) Color.White else Color.White.copy(alpha = 0.76f),
-                                        fontSize = 10.sp,
+                                        fontSize = 11.sp,
                                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        maxLines = 1
                                     )
                                 }
+                            }
+                        }
+                        val activeSkin = SidekickAiStore.moraSkin
+                        val activeAnimId = SidekickAiStore.activeAnimDefId
+                        val jiggleOn = SidekickAiStore.jiggleEnabled
+                        var animCategory by remember { mutableStateOf<SidekickAnimCategory?>(null) }
+                        var animSearch by remember { mutableStateOf("") }
+                        val filteredAnims = remember(animCategory, animSearch) {
+                            SidekickAnimCatalog.search(animSearch, animCategory)
+                        }
+
+                        // Mora RedMagic Skin Selector (Classic Peach-Pink vs Silver-Pink Wuthering)
+                        if (active == SidekickAvatar.ANIME_3D_GIRL) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                MoraSkin.entries.forEach { skin ->
+                                    val skinSelected = activeSkin == skin
+                                    val skinAccent = if (skin == MoraSkin.CLASSIC_PINK) Color(0xFFFF7A9E) else Color(0xFFE5E7EB)
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .minimumInteractiveComponentSize()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .background(if (skinSelected) skinAccent.copy(alpha = 0.24f) else Color.White.copy(alpha = 0.06f))
+                                            .border(
+                                                if (skinSelected) 1.3.dp else 0.7.dp,
+                                                if (skinSelected) skinAccent else Color.White.copy(alpha = 0.16f),
+                                                RoundedCornerShape(12.dp)
+                                            )
+                                            .clickable {
+                                                MotionCatalog.performHaptic(view, HapticCue.Tick)
+                                                SidekickAiStore.setMoraSkin(ctx, skin)
+                                            }
+                                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                                            .testTag("sidekick_mora_skin_${skin.id}"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = skin.label,
+                                            color = if (skinSelected) Color.White else Color.White.copy(alpha = 0.74f),
+                                            fontSize = 11.sp,
+                                            fontWeight = if (skinSelected) FontWeight.Bold else FontWeight.Medium,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Jiggle Physics Toggle
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 2.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Secondary Jiggle Physics",
+                                    color = Color.White,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "Hair, horns, skirt & elastic bounce • ${SidekickAnimCatalog.totalCount} moves",
+                                    color = Color.White.copy(alpha = 0.56f),
+                                    fontSize = 10.sp
+                                )
+                            }
+                            Switch(
+                                checked = jiggleOn,
+                                onCheckedChange = {
+                                    MotionCatalog.performHaptic(view, HapticCue.Tick)
+                                    SidekickAiStore.setJiggleEnabled(ctx, it)
+                                },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = active.accentColor
+                                ),
+                                modifier = Modifier.testTag("sidekick_jiggle_switch")
+                            )
+                        }
+
+                        // Searchable 108-Animation Library
+                        OutlinedTextField(
+                            value = animSearch,
+                            onValueChange = { animSearch = it },
+                            placeholder = { Text("Search ${SidekickAnimCatalog.totalCount} animations...", fontSize = 11.5.sp, color = Color.White.copy(0.45f)) },
+                            leadingIcon = { Icon(Icons.Rounded.Search, null, tint = Color.White.copy(0.6f), modifier = Modifier.size(18.dp)) },
+                            singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White,
+                                focusedBorderColor = active.accentColor,
+                                unfocusedBorderColor = Color.White.copy(0.16f),
+                                focusedContainerColor = Color.White.copy(0.06f),
+                                unfocusedContainerColor = Color.White.copy(0.04f)
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth().testTag("sidekick_anim_search")
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            val catOptions = remember { listOf<SidekickAnimCategory?>(null) + SidekickAnimCategory.entries }
+                            catOptions.forEach { cat ->
+                                val isSel = animCategory == cat
+                                Box(
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .clip(CircleShape)
+                                        .background(if (isSel) active.accentColor.copy(0.32f) else Color.White.copy(0.07f))
+                                        .border(0.8.dp, if (isSel) active.accentColor else Color.White.copy(0.15f), CircleShape)
+                                        .clickable { animCategory = cat }
+                                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = cat?.label ?: "All (${SidekickAnimCatalog.totalCount})",
+                                        color = if (isSel) Color.White else Color.White.copy(0.75f),
+                                        fontSize = 10.5.sp,
+                                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+
+                        // Compact horizontally scrollable 2-row animation chip strip
+                        val chunkedRows = remember(filteredAnims) {
+                            val topRow = filteredAnims.filterIndexed { i, _ -> i % 2 == 0 }
+                            val botRow = filteredAnims.filterIndexed { i, _ -> i % 2 == 1 }
+                            listOf(topRow, botRow)
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            chunkedRows.forEach { rowItems ->
+                                if (rowItems.isNotEmpty()) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        rowItems.forEach { def ->
+                                            val isDefSel = activeAnimId == def.id
+                                            Box(
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(if (isDefSel) active.accentColor.copy(0.36f) else Color.White.copy(0.07f))
+                                                    .border(
+                                                        if (isDefSel) 1.2.dp else 0.6.dp,
+                                                        if (isDefSel) active.accentColor else Color.White.copy(0.14f),
+                                                        RoundedCornerShape(10.dp)
+                                                    )
+                                                    .clickable {
+                                                        MotionCatalog.performHaptic(view, HapticCue.Tick)
+                                                        SidekickAiStore.setCatalogAnimation(ctx, def.id)
+                                                    }
+                                                    .padding(horizontal = 10.dp, vertical = 7.dp)
+                                                    .testTag("sidekick_anim_${def.id}"),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = def.label,
+                                                    color = if (isDefSel) Color.White else Color.White.copy(0.80f),
+                                                    fontSize = 10.5.sp,
+                                                    fontWeight = if (isDefSel) FontWeight.Bold else FontWeight.Medium,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        val overlayEnabled by com.xos20.launcher.sidekick.SidekickOverlayPrefs.enabledFlow.collectAsState()
+                        LaunchedEffect(Unit) {
+                            com.xos20.launcher.sidekick.SidekickOverlayPrefs.isOverlayEnabled(ctx)
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(if (overlayEnabled) Color(0xFF22C55E).copy(alpha = 0.25f) else Color.White.copy(alpha = 0.08f))
+                                    .border(
+                                        1.dp,
+                                        if (overlayEnabled) Color(0xFF4ADE80) else Color.White.copy(alpha = 0.20f),
+                                        RoundedCornerShape(12.dp)
+                                    )
+                                    .clickable {
+                                        if (!android.provider.Settings.canDrawOverlays(ctx)) {
+                                            runCatching {
+                                                ctx.startActivity(
+                                                    android.content.Intent(
+                                                        android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                                        android.net.Uri.parse("package:${ctx.packageName}")
+                                                    ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                                )
+                                            }
+                                        } else {
+                                            val next = !overlayEnabled
+                                            com.xos20.launcher.sidekick.SidekickOverlayPrefs.setOverlayEnabled(ctx, next)
+                                            com.xos20.launcher.sidekick.SidekickOverlayService.syncService(ctx)
+                                        }
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 9.dp)
+                                    .testTag("sidekick_overlay_toggle"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (overlayEnabled) "Cross-App Overlay ON" else "Enable Cross-App Overlay",
+                                    color = Color.White,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color.White.copy(alpha = 0.09f))
+                                    .border(0.8.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        runCatching {
+                                            ctx.startActivity(
+                                                android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                                                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                                            )
+                                        }
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 9.dp)
+                                    .testTag("sidekick_accessibility_shortcut"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "Smart Perch",
+                                    color = Color.White.copy(alpha = 0.90f),
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1
+                                )
                             }
                         }
                     }

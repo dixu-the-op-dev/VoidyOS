@@ -143,8 +143,9 @@ fun applyStudioGlassConfig(
     presetIndex: Int,
     perfProfile: Int
 ) {
+    // 1:1 parity: every standard Home surface receives the exact Studio-tuned config verbatim
     val draft = GlassSlot.entries.associateWith { slot ->
-        if (slot == GlassSlot.DynamicBar || slot == GlassSlot.Jarvis) slot.defaultConfig(config) else config
+        if (slot == GlassSlot.Jarvis && !config.dark) slot.defaultConfig(config) else config
     }
     LiquidGlassManager.applyStudioChanges(
         context = context,
@@ -268,8 +269,11 @@ fun LiquidGlassPreviewScreen(
     val activeStageBitmap: Bitmap = remember(pickedPhotoBmp, wallpaper, bronzeHeroBmp) {
         pickedPhotoBmp ?: wallpaper?.asAndroidBitmap() ?: bronzeHeroBmp
     }
-    val heroStageImage: ImageBitmap = remember(pickedPhotoBmp, bronzeHeroImg) {
-        pickedPhotoBmp?.asImageBitmap() ?: bronzeHeroImg
+    val heroStageImage: ImageBitmap = remember(pickedPhotoBmp, wallpaper, bronzeHeroImg) {
+        pickedPhotoBmp?.asImageBitmap() ?: wallpaper ?: bronzeHeroImg
+    }
+    val heroStageBlur: ImageBitmap = remember(pickedPhotoBmp, blurred, heroStageImage) {
+        if (pickedPhotoBmp == null && blurred != null) blurred else heroStageImage
     }
     val stageLuminance = remember(activeStageBitmap) {
         analyzeBitmapRegionStats(activeStageBitmap, 0, 0, activeStageBitmap.width, activeStageBitmap.height).luminance
@@ -438,6 +442,7 @@ fun LiquidGlassPreviewScreen(
             // Live Interactive Void Liquid Glass Hero Card
             VoidLiquidGlassHeroCard(
                 heroImage = heroStageImage,
+                heroBlur = heroStageBlur,
                 config = displayConfigFor(selectedSlot),
                 isAdvanced = isAdvancedMode,
                 selectedSlot = selectedSlot,
@@ -915,6 +920,7 @@ private fun VoidPropertySliderRow(
 @Composable
 private fun VoidLiquidGlassHeroCard(
     heroImage: ImageBitmap,
+    heroBlur: ImageBitmap = heroImage,
     config: LiquidGlassConfig,
     isAdvanced: Boolean,
     selectedSlot: GlassSlot,
@@ -942,8 +948,11 @@ private fun VoidLiquidGlassHeroCard(
                 )
             }
     ) {
-        InAppGlassScaffold(
-            modifier = Modifier.fillMaxSize(),
+        GlassRoot(
+            blurred = heroBlur,
+            blurScale = 1f / 16f,
+            quality = LiquidGlassPerformance.quality(LiquidGlassManager.activePerfProfile),
+            active = true,
             backdrop = {
                 Image(
                     bitmap = heroImage,
@@ -951,23 +960,17 @@ private fun VoidLiquidGlassHeroCard(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
-            },
-            overlay = {
+            }
+        ) {
+            Box(Modifier.fillMaxSize()) {
                 if (!isAdvanced) {
-                    // Centered horizontal 3D Liquid Glass capsule matching real launcher optics
+                    // Centered horizontal 3D Liquid Glass capsule using the EXACT same Home Screen shader
                     Box(
                         modifier = Modifier
                             .align(Alignment.Center)
                             .width(204.dp)
                             .height(74.dp)
-                            .inAppLiquidGlass(
-                                shape = CircleShape,
-                                tone = InAppGlassTone.Subtle,
-                                accentColor = Color.White,
-                                darkSurface = config.dark,
-                                press = 0f,
-                                config = config
-                            )
+                            .liquidGlass(config = config, shape = CircleShape)
                             .testTag("stage_pill_surface"),
                         contentAlignment = Alignment.Center
                     ) {
@@ -1026,7 +1029,7 @@ private fun VoidLiquidGlassHeroCard(
                     )
                 }
             }
-        )
+        }
     }
 }
 
@@ -1054,7 +1057,7 @@ private fun StudioLiveStage4Surfaces(
             val glanceCfg = configProvider(GlassSlot.Card)
             Row(
                 modifier = Modifier
-                    .inAppLiquidGlass(CircleShape, darkSurface = glanceCfg.dark, config = glanceCfg)
+                    .liquidGlass(glanceCfg, CircleShape)
                     .padding(horizontal = 12.dp, vertical = 4.dp)
                     .testTag("stage_pixel_at_a_glance"),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1069,7 +1072,7 @@ private fun StudioLiveStage4Surfaces(
         Row(
             modifier = Modifier
                 .defaultMinSize(minHeight = 36.dp)
-                .inAppLiquidGlass(CircleShape, darkSurface = pillCfg.dark, config = pillCfg)
+                .liquidGlass(pillCfg, CircleShape)
                 .then(if (selectedSlot == GlassSlot.Pill) Modifier.border(1.5.dp, accentColor, CircleShape) else Modifier)
                 .clickable { onPickSurface(GlassSlot.Pill, StudioApplyScope.Panels) }
                 .padding(horizontal = 16.dp, vertical = 7.dp)
@@ -1091,7 +1094,7 @@ private fun StudioLiveStage4Surfaces(
                 modifier = Modifier
                     .weight(1f)
                     .height(78.dp)
-                    .inAppLiquidGlass(RoundedCornerShape(18.dp), darkSurface = widgetCfg.dark, config = widgetCfg)
+                    .liquidGlass(widgetCfg, RoundedCornerShape(18.dp))
                     .then(outlineIfSelected(GlassSlot.Widget))
                     .clickable { onPickSurface(GlassSlot.Widget, StudioApplyScope.Widgets) }
                     .padding(10.dp)
@@ -1110,7 +1113,7 @@ private fun StudioLiveStage4Surfaces(
                 modifier = Modifier
                     .weight(1f)
                     .height(78.dp)
-                    .inAppLiquidGlass(RoundedCornerShape(18.dp), darkSurface = panelCfg.dark, config = panelCfg)
+                    .liquidGlass(panelCfg, RoundedCornerShape(18.dp))
                     .then(outlineIfSelected(GlassSlot.Panel))
                     .clickable { onPickSurface(GlassSlot.Panel, StudioApplyScope.Panels) }
                     .padding(10.dp)
@@ -1142,7 +1145,7 @@ private fun StudioLiveStage4Surfaces(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(48.dp)
-                .inAppLiquidGlass(RoundedCornerShape(22.dp), darkSurface = dockCfg.dark, config = dockCfg)
+                .liquidGlass(dockCfg, RoundedCornerShape(22.dp))
                 .then(if (selectedSlot == GlassSlot.Dock) Modifier.border(1.5.dp, accentColor, RoundedCornerShape(22.dp)) else Modifier)
                 .clickable { onPickSurface(GlassSlot.Dock, StudioApplyScope.Dock) }
                 .padding(horizontal = 16.dp)

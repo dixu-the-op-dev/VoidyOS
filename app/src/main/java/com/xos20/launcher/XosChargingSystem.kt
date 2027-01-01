@@ -155,6 +155,7 @@ enum class ChargingStyle(
     val subtitle: String,
     val origin: String
 ) {
+    C0_GLASS_ORB("C0", "Glass Orb", "Optical lens orb with Low-Temp • Smart • Hyper pill", "Voidy Glass"),
     C1_RING_PULSE("C1", "Ring Pulse", "Breathing halo ring filled to live battery %", "Voidy OS"),
     C2_LIQUID_FILL("C2", "Liquid Fill", "Twin moving liquid waves with rising bubbles", "Voidy Aquamorphic"),
     C3_EDGE_GLOW("C3", "Edge Glow", "Border light sweep settling around screen edges", "Samsung Edge"),
@@ -166,7 +167,7 @@ enum class ChargingStyle(
     C9_EVENTS("C9", "Event Reactive", "Adaptive ring, unplug deflation & 100% shimmer", "Voidy Suite");
 
     companion object {
-        fun fromId(id: String?): ChargingStyle = entries.firstOrNull { it.id == id } ?: C1_RING_PULSE
+        fun fromId(id: String?): ChargingStyle = entries.firstOrNull { it.id == id } ?: C0_GLASS_ORB
     }
 }
 
@@ -203,8 +204,8 @@ data class ChargingBatteryTelemetry(
 )
 
 data class ChargingConfig(
-    val style: ChargingStyle = ChargingStyle.C1_RING_PULSE,
-    val durationMs: Long = 2500L,
+    val style: ChargingStyle = ChargingStyle.C0_GLASS_ORB,
+    val durationMs: Long = 4500L,
     val showOverApps: Boolean = true,
     val soundAndHaptics: Boolean = true,
     val showTimeToFull: Boolean = true,
@@ -246,8 +247,8 @@ object ChargingPrefs {
         if (!loaded) {
             val sp = prefs(ctx)
             _config.value = ChargingConfig(
-                style = ChargingStyle.fromId(sp.getString(K_STYLE, ChargingStyle.C1_RING_PULSE.id)),
-                durationMs = sp.getLong(K_DURATION, 2500L).coerceIn(1500L, 6000L),
+                style = ChargingStyle.fromId(sp.getString(K_STYLE, ChargingStyle.C0_GLASS_ORB.id)),
+                durationMs = sp.getLong(K_DURATION, 4500L).coerceIn(1500L, 8000L),
                 showOverApps = sp.getBoolean(K_OVER_APPS, true),
                 soundAndHaptics = sp.getBoolean(K_SOUND_HAPTICS, true),
                 showTimeToFull = sp.getBoolean(K_ETA, true),
@@ -265,7 +266,7 @@ object ChargingPrefs {
         _config.value = next
         prefs(ctx).edit()
             .putString(K_STYLE, next.style.id)
-            .putLong(K_DURATION, next.durationMs.coerceIn(1500L, 6000L))
+            .putLong(K_DURATION, next.durationMs.coerceIn(1500L, 8000L))
             .putBoolean(K_OVER_APPS, next.showOverApps)
             .putBoolean(K_SOUND_HAPTICS, next.soundAndHaptics)
             .putBoolean(K_ETA, next.showTimeToFull)
@@ -554,7 +555,14 @@ object XosChargingController {
                 }
             }
         }
-        runCatching { appCtx.registerReceiver(receiver, filter) }
+        runCatching {
+            androidx.core.content.ContextCompat.registerReceiver(
+                appCtx,
+                receiver,
+                filter,
+                androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+        }
     }
 
     fun triggerPreview(
@@ -746,8 +754,17 @@ private data class ChargeBubbleSeed(
 @Composable
 fun ChargingAnimationOverlay(
     payload: ChargingOverlayPayload,
-    onDone: () -> Unit
+    onDone: () -> Unit,
+    onOpenSettings: (() -> Unit)? = null
 ) {
+    if (payload.style == ChargingStyle.C0_GLASS_ORB) {
+        GlassOrbChargingOverlay(
+            payload = payload,
+            onDone = onDone,
+            onOpenSettings = onOpenSettings
+        )
+        return
+    }
     val tel = payload.telemetry
     val isUnplug = payload.eventType == ChargingEventType.UNPLUGGED
     val isFull = payload.eventType == ChargingEventType.FULL_100 || (tel.isFull && !isUnplug)
@@ -1243,7 +1260,7 @@ fun ChargingAnimationOverlay(
 }
 
 @Composable
-fun XosChargingOverlayHost() {
+fun XosChargingOverlayHost(onOpenSettings: (() -> Unit)? = null) {
     val active by XosChargingController.activeInLauncherOverlay.collectAsState()
     val payload = active
     AnimatedVisibility(
@@ -1254,7 +1271,8 @@ fun XosChargingOverlayHost() {
         if (payload != null) {
             ChargingAnimationOverlay(
                 payload = payload,
-                onDone = { XosChargingController.dismiss() }
+                onDone = { XosChargingController.dismiss() },
+                onOpenSettings = onOpenSettings
             )
         }
     }
@@ -1308,7 +1326,7 @@ fun ChargingSettingsScreen(
                         }
                         Column {
                             Text("Charging Animations", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                            Text("9 styles • Real BatteryManager telemetry", color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp)
+                            Text("10 styles • Real BatteryManager telemetry", color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp)
                         }
                     }
                     Button(
@@ -1391,13 +1409,14 @@ fun ChargingSettingsScreen(
                 }
             }
 
-            // Style carousel C1..C9
+            // Style carousel C0..C9
             item(key = "styles_header") {
-                Text("Animation Styles (C1–C9)", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text("Animation Styles (C0–C9)", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
             }
             items(ChargingStyle.entries, key = { it.id }) { style ->
                 val selected = cfg.style == style
                 val styleIcon: ImageVector = when (style) {
+                    ChargingStyle.C0_GLASS_ORB -> Icons.Rounded.Bolt
                     ChargingStyle.C1_RING_PULSE -> Icons.Rounded.RadioButtonChecked
                     ChargingStyle.C2_LIQUID_FILL -> Icons.Rounded.WaterDrop
                     ChargingStyle.C3_EDGE_GLOW -> Icons.Rounded.AutoAwesome

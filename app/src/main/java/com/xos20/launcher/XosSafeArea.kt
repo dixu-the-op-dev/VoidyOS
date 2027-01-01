@@ -107,21 +107,25 @@ fun computeDynamicBarTopOffsetDp(
     placement: BarPlacement,
     lifecycleState: DynamicBarLifecycleState
 ): Float {
-    val idleTop = if (safeArea.cutoutTopDp > 0f) {
-        maxOf(safeArea.cutoutTopDp.coerceAtLeast(4f), placement.yDp.coerceAtMost(safeArea.cutoutTopDp + 10f))
+    // Center compact/idle pill directly ON/OVER the physical camera cutout (zero extra status bar padding)
+    val cutoutOverlayTop = if (safeArea.cutoutBottomEdgeDp > 0f) {
+        val cutoutMidDp = (safeArea.cutoutTopDp + safeArea.cutoutBottomEdgeDp) * 0.5f
+        val compactHalfDp = 15f * placement.compactScale.coerceIn(0.8f, 1.35f)
+        (cutoutMidDp - compactHalfDp).coerceAtLeast(2f)
     } else {
-        maxOf(placement.yDp, 8f)
+        placement.yDp.coerceIn(2f, 12f)
     }
-    val isActiveOrExpanded = lifecycleState == DynamicBarLifecycleState.TEMPORARY_NOTIFICATION ||
-        lifecycleState == DynamicBarLifecycleState.PERSISTENT_ACTIVITY ||
-        lifecycleState == DynamicBarLifecycleState.EXPANDED
-    if (!isActiveOrExpanded) return idleTop
-    val activeClearance = if (safeArea.cutoutBottomEdgeDp > 0f) {
-        safeArea.cutoutBottomEdgeDp + 8f
-    } else {
-        maxOf(idleTop, safeArea.topDp + 6f)
+    if (placement.followCutout && lifecycleState != DynamicBarLifecycleState.EXPANDED) {
+        return cutoutOverlayTop
     }
-    return maxOf(idleTop, activeClearance)
+    if (lifecycleState == DynamicBarLifecycleState.EXPANDED) {
+        return if (safeArea.cutoutBottomEdgeDp > 0f) {
+            (safeArea.cutoutTopDp.coerceAtLeast(4f))
+        } else {
+            maxOf(placement.yDp, 8f)
+        }
+    }
+    return cutoutOverlayTop
 }
 
 /**

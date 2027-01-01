@@ -287,7 +287,7 @@ class XosLockSecurityManager(private val sp: SharedPreferences) {
     var lockoutUntilMillis by mutableLongStateOf(sp.getLong("sec_lockout_until", 0L))
         private set
 
-    var isDeviceLocked by mutableStateOf(sp.getBoolean("sec_is_locked", true))
+    var isDeviceLocked by mutableStateOf(sp.getBoolean("sec_is_locked", false))
         private set
 
     init {
@@ -403,9 +403,13 @@ class XosBootLockReceiver : BroadcastReceiver() {
             runCatching { DynamicBarRouteLadder.syncOverlayService(context) }
         }
         if (action == Intent.ACTION_BOOT_COMPLETED ||
+            action == Intent.ACTION_LOCKED_BOOT_COMPLETED
+        ) {
+            runCatching { PhotosWidgetConfigStore.advanceAllForBoot(context) }
+        }
+        // Only lock the device on real boot or real power-button screen-off (never on SCREEN_ON or app update)
+        if (action == Intent.ACTION_BOOT_COMPLETED ||
             action == Intent.ACTION_LOCKED_BOOT_COMPLETED ||
-            action == Intent.ACTION_MY_PACKAGE_REPLACED ||
-            action == Intent.ACTION_SCREEN_ON ||
             action == Intent.ACTION_SCREEN_OFF
         ) {
             val sp = context.getSharedPreferences("xos_security", Context.MODE_PRIVATE)
@@ -415,6 +419,11 @@ class XosBootLockReceiver : BroadcastReceiver() {
                 sp.edit().putBoolean("sec_is_locked", false).apply()
                 runCatching { context.stopService(Intent(context, LockWatcherService::class.java)) }
             }
+        }
+        if (action == Intent.ACTION_MY_PACKAGE_REPLACED && !shouldActivateXosLockScreen(context)) {
+            context.getSharedPreferences("xos_security", Context.MODE_PRIVATE)
+                .edit().putBoolean("sec_is_locked", false).apply()
+            runCatching { context.stopService(Intent(context, LockWatcherService::class.java)) }
         }
     }
 }

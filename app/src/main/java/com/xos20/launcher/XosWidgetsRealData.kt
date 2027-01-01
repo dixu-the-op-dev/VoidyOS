@@ -34,10 +34,12 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -718,7 +720,17 @@ object XosCore28Catalog {
         CoreWidgetSpec("custom_5", "Journal", "On This Day & daily reflection", 2, 2, listOf(2 to 2, 4 to 2, 4 to 4), Icons.Rounded.MenuBook, Color(0xFFC084FC)),
         CoreWidgetSpec("custom_0", "Search", "Quick app & web search bar", 4, 1, listOf(4 to 1, 4 to 2), Icons.Rounded.Search, Color(0xFF38BDF8)),
         CoreWidgetSpec("custom_20", "Compass", "Live hardware magnetometer heading", 2, 2, listOf(2 to 2, 4 to 2), Icons.Rounded.Explore, Color(0xFFEF4444)),
-        CoreWidgetSpec("custom_6", "Smart Stack", "Swipeable context-aware widget stack", 2, 2, listOf(2 to 2, 4 to 2, 4 to 4), Icons.Rounded.ViewCarousel, Color(0xFF38BDF8))
+        CoreWidgetSpec("custom_6", "Smart Stack", "Swipeable context-aware widget stack", 2, 2, listOf(2 to 2, 4 to 2, 4 to 4), Icons.Rounded.ViewCarousel, Color(0xFF38BDF8)),
+        CoreWidgetSpec("voidy_pulse", "Voidy Pulse", "Glanceable RAM, battery, FPS & status pill", 4, 1, listOf(4 to 1, 2 to 1, 4 to 2), Icons.Rounded.AutoAwesome, Color(0xFF00E5FF)),
+        CoreWidgetSpec("solid_clock", "Perimeter Clock", "Bold minimal Liquid Glass square clock", 2, 2, listOf(2 to 2, 4 to 2), Icons.Rounded.Schedule, Color(0xFF93C5FD)),
+        CoreWidgetSpec("sys_3", "Storage Ring", "Internal storage free space ring", 2, 2, listOf(2 to 2, 4 to 2), Icons.Rounded.Storage, Color(0xFF38BDF8)),
+        CoreWidgetSpec("sys_4", "RAM Cleaner", "Live memory usage & 1-tap boost", 2, 2, listOf(2 to 2, 4 to 2), Icons.Rounded.Memory, Color(0xFF22C55E)),
+        CoreWidgetSpec("sys_5", "CPU Load", "Real-time processor load gauge", 2, 2, listOf(2 to 2, 4 to 2), Icons.Rounded.Speed, Color(0xFFF59E0B)),
+        CoreWidgetSpec("sys_7", "Network Speed", "Live Wi-Fi & 5G connection pulse", 2, 1, listOf(2 to 1, 4 to 1, 2 to 2), Icons.Rounded.NetworkCheck, Color(0xFF06B6D4)),
+        CoreWidgetSpec("sys_12", "Refresh Rate", "Live display Hz readout", 2, 1, listOf(2 to 1, 2 to 2), Icons.Rounded.MonitorHeart, Color(0xFF10B981)),
+        CoreWidgetSpec("sys_14", "Brightness Capsule", "Interactive Liquid Glass brightness bar", 4, 1, listOf(4 to 1, 2 to 1), Icons.Rounded.BrightnessHigh, Color(0xFFFACC15)),
+        CoreWidgetSpec("sys_16", "Torch Toggle", "1-tap real hardware flashlight tile", 2, 1, listOf(2 to 1, 2 to 2), Icons.Rounded.FlashlightOn, Color(0xFFF97316)),
+        CoreWidgetSpec("game_0", "XArena Hub", "Esports launcher & live FPS badge", 2, 2, listOf(2 to 2, 4 to 2), Icons.Rounded.SportsEsports, Color(0xFFEF4444))
     )
 }
 
@@ -985,51 +997,75 @@ fun RealBatteriesWidget(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun RealPhotosWidget(
     ui: Ui,
     material: WidgetMaterial,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    instanceId: String = "photo_0"
 ) {
     val ctx = ui.act
-    val tick by XosWidgetsDataHub.refreshTick.collectAsState()
-    val pickedUris = remember(tick) { XosWidgetsDataHub.getPhotoUris(ctx) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { uris ->
-        if (uris.isNotEmpty()) XosWidgetsDataHub.addPhotoUris(ctx, uris)
-    }
-    var idx by remember { mutableIntStateOf(0) }
+    val cfgVer by PhotosWidgetConfigStore.version.collectAsState()
+    val legacyTick by XosWidgetsDataHub.refreshTick.collectAsState()
+    val cfg = remember(ctx, instanceId, cfgVer) { PhotosWidgetConfigStore.get(ctx, instanceId) }
+    val legacyUris = remember(legacyTick) { XosWidgetsDataHub.getPhotoUris(ctx) }
+    val effectiveUris = if (cfg.uris.isNotEmpty()) cfg.uris else legacyUris
+    var showConfig by remember { mutableStateOf(false) }
+
     val fallbackRes = remember {
         listOf(
             com.example.R.drawable.wp_bugatti_bolide_default,
             com.example.R.drawable.wp_tanjiro_clean,
-            com.example.R.drawable.wp_mountain_sunset
+            com.example.R.drawable.wp_mountain_sunset,
+            com.example.R.drawable.img_voidui_flagship_wp,
+            com.example.R.drawable.img_bugatti_white_wp,
+            com.example.R.drawable.wp_giyu_overlook,
+            com.example.R.drawable.wp_anime_forest,
+            com.example.R.drawable.wp_aurora_nebula,
+            com.example.R.drawable.wp_bronze_ribbon
         )
     }
+    val poolSize = if (effectiveUris.isNotEmpty()) effectiveUris.size else fallbackRes.size
+    var idx by remember(instanceId, cfg.currentIndex, poolSize) {
+        mutableIntStateOf(cfg.currentIndex % poolSize.coerceAtLeast(1))
+    }
+
+    LaunchedEffect(instanceId, cfg.intervalSeconds, poolSize) {
+        if (cfg.intervalSeconds > 0 && poolSize > 1) {
+            val waitMs = (cfg.intervalSeconds.toLong() * 1000L).coerceAtLeast(1000L)
+            while (true) {
+                kotlinx.coroutines.delay(waitMs)
+                idx = (idx + 1) % poolSize
+            }
+        }
+    }
+
+    val contentScale = if (cfg.cropToFill) ContentScale.Crop else ContentScale.Fit
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .widgetMaterialSurface(material, 24.dp, Color(0xFFEC4899))
-            .clickable {
-                if (pickedUris.isEmpty()) {
-                    picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                } else {
-                    idx = (idx + 1) % pickedUris.size
-                }
-            }
+            .widgetMaterialSurface(material, cfg.cornerRadiusDp.dp, Color(0xFFEC4899))
+            .combinedClickable(
+                onClick = {
+                    if (poolSize > 1) idx = (idx + 1) % poolSize
+                },
+                onLongClick = { showConfig = true }
+            )
     ) {
-        if (pickedUris.isNotEmpty()) {
+        if (effectiveUris.isNotEmpty()) {
             AsyncImage(
-                model = Uri.parse(pickedUris[idx % pickedUris.size]),
+                model = Uri.parse(effectiveUris[idx % effectiveUris.size]),
                 contentDescription = "Memory photo",
-                contentScale = ContentScale.Crop,
+                contentScale = contentScale,
                 modifier = Modifier.fillMaxSize()
             )
         } else {
             Image(
                 painter = androidx.compose.ui.res.painterResource(fallbackRes[idx % fallbackRes.size]),
                 contentDescription = "Photos widget",
-                contentScale = ContentScale.Crop,
+                contentScale = contentScale,
                 modifier = Modifier.fillMaxSize()
             )
         }
@@ -1042,17 +1078,38 @@ fun RealPhotosWidget(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(if (pickedUris.isEmpty()) "Tap to pick photos" else "Memories (${pickedUris.size})", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+            val subtitle = buildString {
+                if (effectiveUris.isEmpty()) append("Hold to configure") else append("Memories (${effectiveUris.size})")
+                if (cfg.intervalSeconds > 0) append(" • ${cfg.intervalSeconds}s")
+                if (cfg.changeOnBoot) append(" • Boot")
+            }
+            Text(
+                text = subtitle,
+                color = Color.White,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
             Box(
                 modifier = Modifier
                     .clip(CircleShape)
                     .background(Color.White.copy(0.22f))
-                    .clickable { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
-                    .padding(horizontal = 7.dp, vertical = 3.dp)
+                    .clickable { showConfig = true }
+                    .padding(horizontal = 8.dp, vertical = 3.dp)
             ) {
-                Text("+", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text("⚙", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
             }
         }
+    }
+
+    if (showConfig) {
+        PhotosWidgetConfigDialog(
+            instanceId = instanceId,
+            fallbackDrawables = fallbackRes,
+            onDismiss = { showConfig = false }
+        )
     }
 }
 

@@ -1465,6 +1465,21 @@ private fun BarCardIconOrArt(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
+        } else if (card.appPkg.isNotBlank() && card.appPkg != "com.xos20.launcher") {
+            CachedAppIcon(
+                packageName = card.appPkg,
+                label = card.title,
+                size = size,
+                shape = shape,
+                fallbackContent = {
+                    Icon(
+                        imageVector = iconForBarKind(card.kind),
+                        contentDescription = card.title,
+                        tint = card.accentColor,
+                        modifier = Modifier.size(size * 0.56f)
+                    )
+                }
+            )
         } else if (card.id.contains("torch", ignoreCase = true)) {
             com.xos20.launcher.iosapps.TorchSvgIcon(
                 isOn = !card.subtitle.contains("off", ignoreCase = true),

@@ -229,6 +229,16 @@
                 android:resource="@xml/xos_dynamic_bar_accessibility" />
         </service>
 
+        <!-- Cross-App 3D Companion Overlay Service (UI-Aware Local Bounds) -->
+        <service
+            android:name="com.xos20.launcher.sidekick.SidekickOverlayService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Cross-app 3D companion overlay" />
+        </service>
+
         <receiver
             android:name="com.xos20.launcher.XosWallpaperAutoRotateReceiver"
             android:exported="false" />

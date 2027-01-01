@@ -693,13 +693,19 @@ private fun XArenaHomeScreen(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Image(
-                                            painter = painterResource(poster),
-                                            contentDescription = app.label,
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier
-                                                .size(36.dp)
-                                                .clip(RoundedCornerShape(8.dp))
+                                        CachedAppIcon(
+                                            packageName = app.pkg,
+                                            label = app.label,
+                                            size = 36.dp,
+                                            shape = RoundedCornerShape(8.dp),
+                                            fallbackContent = {
+                                                Image(
+                                                    painter = painterResource(poster),
+                                                    contentDescription = app.label,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                            }
                                         )
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(app.label, color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -947,13 +953,24 @@ private fun XArenaHomeScreen(
                                                 fontWeight = FontWeight.Bold
                                             )
                                         }
-                                        Column(
+                                        Row(
                                             modifier = Modifier
                                                 .align(Alignment.BottomStart)
-                                                .padding(12.dp)
+                                                .padding(12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                                         ) {
-                                            Text(app.label, color = Color.White, fontSize = if (selected) 16.sp else 13.5.sp, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            Text(ps5TaglineForGame(app.label, app.pkg), color = Color.White.copy(0.68f), fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            CachedAppIcon(
+                                                packageName = app.pkg,
+                                                label = app.label,
+                                                size = if (selected) 42.dp else 34.dp,
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier.border(0.8.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(10.dp))
+                                            )
+                                            Column {
+                                                Text(app.label, color = Color.White, fontSize = if (selected) 16.sp else 13.5.sp, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(ps5TaglineForGame(app.label, app.pkg), color = Color.White.copy(0.68f), fontSize = 10.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            }
                                         }
                                     }
                                 }

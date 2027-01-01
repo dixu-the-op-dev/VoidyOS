@@ -762,10 +762,26 @@ fun Modifier.widgetMaterialSurface(
     shapeOverride: androidx.compose.foundation.shape.CornerBasedShape? = null
 ): Modifier {
     val customSpec = LocalWidgetAppearance.current
+    val palette = VoidLauncherThemeStore.activePalette
+    val globalSurface = VoidLauncherThemeStore.surfaceMode
     val resolvedRadius = if (customSpec != null && customSpec.cornerRadiusDp >= 0f) customSpec.cornerRadiusDp.dp else cornerRadius
     val resolvedShadow = if (customSpec != null && customSpec.shadowDp >= 0f) customSpec.shadowDp.dp else 8.dp
     val shape = shapeOverride ?: RoundedCornerShape(resolvedRadius)
     val effectiveMaterial = customSpec?.material ?: material
+    val resolvedRim = if (rimAccent == Color.White.copy(alpha = 0.24f)) palette.rim.copy(alpha = 0.36f) else rimAccent
+
+    // Honor Minimal floating surface mode globally when user picked Minimal in Void Setup Studio
+    if (customSpec?.material == null && globalSurface == VoidWidgetSurfaceMode.MINIMAL) {
+        return this
+            .clip(shape)
+            .background(Color.White.copy(alpha = 0.05f))
+            .border(
+                width = 0.85.dp,
+                color = palette.rim.copy(alpha = 0.22f),
+                shape = shape
+            )
+    }
+
     return when (effectiveMaterial) {
         WidgetMaterial.LIQUID_GLASS -> {
             val baseGlass = com.xos20.launcher.liquidglass.GlassTheme.config(com.xos20.launcher.liquidglass.GlassSlot.Widget)
@@ -796,17 +812,17 @@ fun Modifier.widgetMaterialSurface(
             val isLightBg = LocalIsLightWallpaper.current
             val baseGlass = com.xos20.launcher.liquidglass.GlassTheme.config(com.xos20.launcher.liquidglass.GlassSlot.Widget)
             val autoCfg = baseGlass.copy(
-                adaptive = true,
-                contrast = maxOf(baseGlass.contrast, if (isLightBg) 1.04f else 1.02f),
                 cornerRadiusDp = if (customSpec != null && customSpec.cornerRadiusDp >= 0f) customSpec.cornerRadiusDp else baseGlass.cornerRadiusDp,
                 shadowDp = if (customSpec != null && customSpec.shadowDp >= 0f) customSpec.shadowDp else baseGlass.shadowDp
             )
             this.liquidGlass(autoCfg, shape)
         }
         WidgetMaterial.SOLID -> {
+            val defaultTop = if (solidTop == Color(0xFF1A2233)) palette.solidTop else solidTop
+            val defaultBot = if (solidBottom == Color(0xFF101622)) palette.solidBottom else solidBottom
             val topCol = if (customSpec != null && customSpec.solidColorArgb != 0L) {
                 Color(customSpec.solidColorArgb.toInt())
-            } else solidTop
+            } else defaultTop
             val botCol = when {
                 customSpec != null && !customSpec.useGradient -> topCol
                 customSpec != null && customSpec.gradientEndArgb != 0L -> Color(customSpec.gradientEndArgb.toInt())
@@ -815,7 +831,7 @@ fun Modifier.widgetMaterialSurface(
                     green = (topCol.green * 0.72f).coerceIn(0f, 1f),
                     blue = (topCol.blue * 0.78f).coerceIn(0f, 1f)
                 )
-                else -> solidBottom
+                else -> defaultBot
             }
             this
                 .shadow(
@@ -829,7 +845,7 @@ fun Modifier.widgetMaterialSurface(
                 .border(
                     width = 1.dp,
                     brush = Brush.linearGradient(
-                        0f to rimAccent.copy(alpha = 0.58f),
+                        0f to resolvedRim.copy(alpha = 0.56f),
                         0.5f to Color.White.copy(alpha = 0.14f),
                         1f to Color.White.copy(alpha = 0.22f)
                     ),
@@ -890,7 +906,8 @@ fun SolidSquarePerimeterClock(
     var currentTime by remember { mutableStateOf(Calendar.getInstance()) }
     val ink = rememberWidgetInk(material)
     val isDarkInk = ink != Color.White
-    val activeSecColor = if (isDarkInk) Color(0xFF0284C7) else Color(0xFF00E5FF)
+    val palette = VoidLauncherThemeStore.activePalette
+    val activeSecColor = if (isDarkInk) palette.accentOnLight else palette.accent
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -1060,7 +1077,7 @@ fun UniversalWidgetRenderer(
             type == "battery" || type == "sys_0" ->
                 RealBatteriesWidget(ui = ui, material = material, modifier = modifier)
             type == "photo" || type == "photo_0" ->
-                RealPhotosWidget(ui = ui, material = material, modifier = modifier)
+                RealPhotosWidget(ui = ui, material = material, modifier = modifier, instanceId = instanceId)
             type == "note_1" ->
                 RealRemindersWidget(ui = ui, material = material, modifier = modifier)
             type == "custom_24" ->
@@ -1098,7 +1115,7 @@ fun UniversalWidgetRenderer(
             type == "notes" || type.startsWith("note_") ->
                 RenderNoteVariant(idx, template, modifier, ui, instanceId, material)
             type.startsWith("photo_") ->
-                RenderPhotoVariant(idx, template, modifier, ui, material)
+                RenderPhotoVariant(idx, template, modifier, ui, material, instanceId = instanceId)
             type == "game" || type.startsWith("game_") ->
                 RenderGamingVariant(idx, template, modifier, ui, material)
             else ->
@@ -1571,47 +1588,79 @@ fun FullWidgetCatalogDialog(
                         items(filteredCatalog, key = { "tpl_${it.id}" }) { template ->
                             val targetW = sizeFilter?.first ?: template.defaultW
                             val targetH = sizeFilter?.second ?: template.defaultH
-                            Row(
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(16.dp))
+                                    .clip(RoundedCornerShape(20.dp))
                                     .background(Color.White.copy(0.06f))
-                                    .border(1.dp, Color.White.copy(0.12f), RoundedCornerShape(16.dp))
+                                    .border(1.dp, Color.White.copy(0.14f), RoundedCornerShape(20.dp))
                                     .clickable {
                                         onAddWidget(template.id, targetW, targetH)
                                         onDismiss()
                                     }
                                     .padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 Row(
+                                    modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                    modifier = Modifier.weight(1f)
+                                    horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(38.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(Color(0xFF00E5FF).copy(0.15f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(template.category.icon, null, tint = Color(0xFF00E5FF), modifier = Modifier.size(20.dp))
+                                        }
+                                        Column {
+                                            Text(template.name, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            Text("${targetW}x${targetH} • ${template.description}", color = Color.White.copy(0.58f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        }
+                                    }
+
                                     Box(
                                         modifier = Modifier
-                                            .size(42.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(Color(0xFF00E5FF).copy(0.15f)),
-                                        contentAlignment = Alignment.Center
+                                            .clip(CircleShape)
+                                            .background(Color(0xFF2979FF))
+                                            .padding(horizontal = 12.dp, vertical = 6.dp)
                                     ) {
-                                        Icon(template.category.icon, null, tint = Color(0xFF00E5FF), modifier = Modifier.size(22.dp))
-                                    }
-                                    Column {
-                                        Text(template.name, color = Color.White, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
-                                        Text("${targetW}x${targetH} • ${template.description}", color = Color.White.copy(0.55f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text("Add", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                     }
                                 }
 
                                 Box(
                                     modifier = Modifier
-                                        .clip(CircleShape)
-                                        .background(Color(0xFF2979FF))
-                                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                                        .fillMaxWidth()
+                                        .height(98.dp)
+                                        .clip(RoundedCornerShape(16.dp))
                                 ) {
-                                    Text("Add", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    if (ui != null) {
+                                        UniversalWidgetRenderer(template.id, Modifier.fillMaxSize(), ui, "gallery_tpl_${template.id}")
+                                    } else {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(Brush.linearGradient(listOf(Color(0x3300E5FF), Color(0x331E293B))))
+                                                .border(0.8.dp, Color.White.copy(0.18f), RoundedCornerShape(16.dp))
+                                                .padding(14.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            Icon(template.category.icon, template.name, tint = Color(0xFF38BDF8), modifier = Modifier.size(30.dp))
+                                            Column {
+                                                Text(template.name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                                                Text(template.description, color = Color.White.copy(0.68f), fontSize = 11.5.sp, maxLines = 2)
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }

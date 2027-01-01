@@ -21,11 +21,15 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import android.net.Uri
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import coil.compose.AsyncImage
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -198,9 +202,10 @@ internal fun RenderClockVariant(
                 }
             }
         }
-        7 -> { // Gradient Neon Clock
-            val gCols = if (fg == Color.White) listOf(Color(0xFF00E5FF), Color(0xFFE879F9)) else listOf(Color(0xFF0284C7), Color(0xFF9333EA))
-            Box(modifier.fillMaxSize().widgetMaterialSurface(material, 24.dp, rimAccent = gCols[1]).padding(14.dp), contentAlignment = Alignment.Center) {
+        7 -> { // Gradient Theme Clock
+            val palette = VoidLauncherThemeStore.activePalette
+            val gCols = if (fg == Color.White) listOf(palette.accent, palette.rim.copy(alpha = 0.85f)) else listOf(palette.accentOnLight, Color(0xFF475569))
+            Box(modifier.fillMaxSize().widgetMaterialSurface(material, 24.dp, rimAccent = palette.rim).padding(14.dp), contentAlignment = Alignment.Center) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
                         "$hh:$mm",
@@ -215,7 +220,8 @@ internal fun RenderClockVariant(
             }
         }
         9, 20 -> { // Compact Capsule / Zenith Minimalist Time (2x1 or 4x1)
-            val pulseCol = widgetAccentFg(Color(0xFF0284C7), Color(0xFF00E5FF))
+            val palette = VoidLauncherThemeStore.activePalette
+            val pulseCol = widgetAccentFg(palette.accentOnLight, palette.accent)
             Box(modifier.fillMaxSize().widgetMaterialSurface(material, 24.dp, rimAccent = pulseCol).padding(horizontal = 16.dp, vertical = 10.dp)) {
                 Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column {
@@ -657,7 +663,8 @@ internal fun RenderSystemVariant(
         }
         4, 19 -> { // RAM Usage & Cleaner
             val usedRamFrac = (1f - availRamGb / totalRamGb).coerceIn(0f, 1f)
-            val cyanCol = widgetAccentFg(Color(0xFF0284C7), Color(0xFF00E5FF))
+            val palette = VoidLauncherThemeStore.activePalette
+            val cyanCol = widgetAccentFg(palette.accentOnLight, palette.accent)
             Box(
                 modifier.fillMaxSize().widgetMaterialSurface(material, 24.dp, rimAccent = cyanCol).clickable {
                     System.gc()
@@ -1065,14 +1072,21 @@ internal fun RenderNoteVariant(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun RenderPhotoVariant(
     idx: Int,
     template: WidgetTemplate?,
     modifier: Modifier,
     ui: Ui,
-    material: WidgetMaterial = WidgetCatalog.defaultMaterialFor(template?.id ?: "")
+    material: WidgetMaterial = WidgetCatalog.defaultMaterialFor(template?.id ?: ""),
+    instanceId: String = template?.id ?: "photo_$idx"
 ) {
+    val ctx = ui.act
+    val cfgVer by PhotosWidgetConfigStore.version.collectAsState()
+    val cfg = remember(ctx, instanceId, cfgVer) { PhotosWidgetConfigStore.get(ctx, instanceId) }
+    var showConfig by remember { mutableStateOf(false) }
+
     val drawables = remember {
         listOf(
             com.example.R.drawable.img_voidui_flagship_wp,
@@ -1086,24 +1100,86 @@ internal fun RenderPhotoVariant(
             com.example.R.drawable.wp_bronze_ribbon
         )
     }
-    var photoIdx by remember(idx) { mutableIntStateOf(idx % drawables.size) }
+    val poolSize = if (cfg.uris.isNotEmpty()) cfg.uris.size else drawables.size
+    var photoIdx by remember(instanceId, idx, cfg.currentIndex, poolSize) {
+        mutableIntStateOf((if (cfg.uris.isNotEmpty() || cfg.currentIndex > 0) cfg.currentIndex else idx) % poolSize.coerceAtLeast(1))
+    }
+
+    LaunchedEffect(instanceId, cfg.intervalSeconds, poolSize) {
+        if (cfg.intervalSeconds > 0 && poolSize > 1) {
+            val waitMs = (cfg.intervalSeconds.toLong() * 1000L).coerceAtLeast(1000L)
+            while (true) {
+                delay(waitMs)
+                photoIdx = (photoIdx + 1) % poolSize
+            }
+        }
+    }
+
+    val contentScale = if (cfg.cropToFill) ContentScale.Crop else ContentScale.Fit
+
     Box(
-        modifier.fillMaxSize().widgetMaterialSurface(material, 24.dp, rimAccent = Color(0xFFF43F5E)).clickable {
-            if (idx == 5) runCatching { ui.act.startActivity(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-            else photoIdx = (photoIdx + 1) % drawables.size
-        }
+        modifier
+            .fillMaxSize()
+            .widgetMaterialSurface(material, cfg.cornerRadiusDp.dp, rimAccent = Color(0xFFF43F5E))
+            .combinedClickable(
+                onClick = {
+                    if (idx == 5 && cfg.uris.isEmpty()) {
+                        runCatching { ui.act.startActivity(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+                    } else if (poolSize > 1) {
+                        photoIdx = (photoIdx + 1) % poolSize
+                    }
+                },
+                onLongClick = { showConfig = true }
+            )
     ) {
-        Image(
-            painter = painterResource(id = drawables[photoIdx]),
-            contentDescription = template?.name ?: "Photo",
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize()
-        )
-        Box(
-            Modifier.align(Alignment.BottomStart).fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(0.68f)))).padding(10.dp)
-        ) {
-            Text(template?.name ?: "Gallery", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        if (cfg.uris.isNotEmpty()) {
+            AsyncImage(
+                model = Uri.parse(cfg.uris[photoIdx % cfg.uris.size]),
+                contentDescription = template?.name ?: "Photo",
+                contentScale = contentScale,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            Image(
+                painter = painterResource(id = drawables[photoIdx % drawables.size]),
+                contentDescription = template?.name ?: "Photo",
+                contentScale = contentScale,
+                modifier = Modifier.fillMaxSize()
+            )
         }
+        Row(
+            Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth()
+                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(0.68f))))
+                .padding(10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            val label = buildString {
+                append(template?.name ?: "Gallery")
+                if (cfg.intervalSeconds > 0) append(" • ${cfg.intervalSeconds}s")
+                if (cfg.changeOnBoot) append(" • Boot")
+            }
+            Text(label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Box(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(Color.White.copy(0.22f))
+                    .clickable { showConfig = true }
+                    .padding(horizontal = 7.dp, vertical = 2.dp)
+            ) {
+                Text("⚙", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+
+    if (showConfig) {
+        PhotosWidgetConfigDialog(
+            instanceId = instanceId,
+            fallbackDrawables = drawables,
+            onDismiss = { showConfig = false }
+        )
     }
 }
 
@@ -1123,7 +1199,8 @@ internal fun RenderGamingVariant(
     }
     var dndActive by remember { mutableStateOf(false) }
     val fg = widgetFg()
-    val gameAccent = widgetAccentFg(Color(0xFF0284C7), Color(0xFF00E5FF))
+    val palette = VoidLauncherThemeStore.activePalette
+    val gameAccent = widgetAccentFg(palette.accentOnLight, palette.accent)
 
     Box(
         modifier.fillMaxSize().widgetMaterialSurface(material, 24.dp, rimAccent = gameAccent).clickable {
@@ -1174,7 +1251,8 @@ internal fun RenderSmartVariant(
     val fg = widgetFg()
     val subFg = widgetSubFg()
     val trackFg = widgetTrackFg()
-    val smartAccent = widgetAccentFg(Color(0xFF0284C7), Color(0xFF00E5FF))
+    val palette = VoidLauncherThemeStore.activePalette
+    val smartAccent = widgetAccentFg(palette.accentOnLight, palette.accent)
 
     Box(
         modifier.fillMaxSize().widgetMaterialSurface(material, 24.dp, rimAccent = smartAccent).clickable {
@@ -1267,11 +1345,12 @@ internal fun VoidyPulsePillWidget(
 
     val fg = rememberWidgetInk(material)
     val subFg = widgetSubFg(0.72f)
-    val accent = osStyle.primaryColor
+    val palette = VoidLauncherThemeStore.activePalette
+    val accent = palette.accent
     val statusText = when {
         barState.activeCard != null -> barState.activeCard!!.title
         focusMode != VoidyFocusMode.OFF -> "${focusMode.label} Focus"
-        else -> "Jarvis Standby"
+        else -> "Voidy OS • Ready"
     }
 
     Row(
@@ -1280,9 +1359,9 @@ internal fun VoidyPulsePillWidget(
             .widgetMaterialSurface(
                 material = material,
                 cornerRadius = 24.dp,
-                rimAccent = accent,
-                solidTop = Color(0xFF171E2B),
-                solidBottom = Color(0xFF0E131D)
+                rimAccent = palette.rim,
+                solidTop = palette.solidTop,
+                solidBottom = palette.solidBottom
             )
             .clickable { ui.launch(AppEntry(OWN, "diagnostics", "Diagnostics", -1, 0)) }
             .padding(horizontal = 14.dp, vertical = 10.dp)

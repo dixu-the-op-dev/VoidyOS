@@ -3504,13 +3504,43 @@ private val CAT = listOf("..X......X..", ".XXX....XXX.", ".XXXXXXXXXX.", "XXXXXX
 object Torch {
     val stateFlow = MutableStateFlow(false)
     var on by mutableStateOf(false)
+    @Volatile private var callbackRegistered = false
+    @Volatile private var lastKnownTorchId: String? = null
+
+    fun ensureCallback(ctx: Context) {
+        if (callbackRegistered) return
+        val appCtx = ctx.applicationContext
+        val cm = appCtx.getSystemService(CameraManager::class.java) ?: return
+        runCatching {
+            cm.registerTorchCallback(object : CameraManager.TorchCallback() {
+                override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
+                    if (lastKnownTorchId == null || cameraId == lastKnownTorchId) {
+                        lastKnownTorchId = cameraId
+                        on = enabled
+                        stateFlow.value = enabled
+                    }
+                }
+            }, android.os.Handler(android.os.Looper.getMainLooper()))
+            callbackRegistered = true
+        }
+    }
+
     fun hasFlash(ctx: Context): Boolean = runCatching {
         ctx.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH)
     }.getOrDefault(false)
+
+    private fun findTorchCameraId(cm: CameraManager): String? =
+        lastKnownTorchId ?: runCatching {
+            cm.cameraIdList.firstOrNull {
+                cm.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            }?.also { lastKnownTorchId = it }
+        }.getOrNull()
+
     fun toggle(ctx: Context): Boolean {
+        ensureCallback(ctx)
         if (!hasFlash(ctx)) return false
         val cm = ctx.getSystemService(CameraManager::class.java) ?: return false
-        val id = runCatching { cm.cameraIdList.firstOrNull { cm.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true } }.getOrNull() ?: return false
+        val id = findTorchCameraId(cm) ?: return false
         return runCatching {
             val next = !on
             cm.setTorchMode(id, next)
@@ -3520,10 +3550,11 @@ object Torch {
             true
         }.getOrDefault(false)
     }
+
     fun turnOff(ctx: Context) {
         if (!on && !stateFlow.value) return
-        val cm = ctx.getSystemService(CameraManager::class.java)
-        val id = runCatching { cm.cameraIdList.firstOrNull { cm.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true } }.getOrNull() ?: return
+        val cm = ctx.getSystemService(CameraManager::class.java) ?: return
+        val id = findTorchCameraId(cm) ?: return
         runCatching {
             cm.setTorchMode(id, false)
             on = false
@@ -3556,17 +3587,14 @@ class GyroShakeDetector(
     private val accel = sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
     private val gyro = sm?.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
 
-    // Double shake state tracking: prevents accidental triggers from a single movement
-    private var firstShakeTime = 0L
-    private var lastTriggerTime = 0L
-    private val minDoubleShakeIntervalMs = 180L
-    private val maxDoubleShakeIntervalMs = 950L
-    private val cooldownMs = 700L
+    // Double shake state tracking backed by pure-Kotlin ShakeGestureMath
+    private val math = ShakeGestureMath()
 
     var isRunning by mutableStateOf(false); private set
 
     fun start() {
         if (isRunning || sm == null) return
+        math.reset()
         accel?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
         gyro?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
         isRunning = true
@@ -3575,56 +3603,22 @@ class GyroShakeDetector(
     fun stop() {
         if (!isRunning || sm == null) return
         sm.unregisterListener(this)
+        math.reset()
         isRunning = false
     }
 
     override fun onSensorChanged(event: SensorEvent?) {
         if (event == null || !isEnabled()) return
         val now = System.currentTimeMillis()
-        if (now - lastTriggerTime < cooldownMs) return
-
         val sens = sensitivity()
-        var impulseDetected = false
-
-        when (event.sensor.type) {
-            Sensor.TYPE_ACCELEROMETER -> {
-                val x = event.values[0]; val y = event.values[1]; val z = event.values[2]
-                val g = sqrt(x * x + y * y + z * z)
-                val diff = abs(g - SensorManager.GRAVITY_EARTH)
-                val threshold = when (sens) {
-                    0 -> 16.5f
-                    2 -> 8.5f
-                    else -> 12.0f
-                }
-                if (diff > threshold) {
-                    impulseDetected = true
-                }
-            }
-            Sensor.TYPE_GYROSCOPE -> {
-                val rx = event.values[0]; val ry = event.values[1]; val rz = event.values[2]
-                val rot = sqrt(rx * rx + ry * ry + rz * rz)
-                val threshold = when (sens) {
-                    0 -> 5.5f
-                    2 -> 2.6f
-                    else -> 3.8f
-                }
-                if (rot > threshold) {
-                    impulseDetected = true
-                }
-            }
+        val triggered = when (event.sensor.type) {
+            Sensor.TYPE_ACCELEROMETER -> math.onAccelerometer(event.values[0], event.values[1], event.values[2], sens, now)
+            Sensor.TYPE_GYROSCOPE -> math.onGyroscope(event.values[0], event.values[1], event.values[2], sens, now)
+            else -> false
         }
-
-        if (impulseDetected) {
-            if (firstShakeTime == 0L || (now - firstShakeTime) > maxDoubleShakeIntervalMs) {
-                // First shake impulse recorded. Waiting for second shake within 950ms.
-                firstShakeTime = now
-            } else if ((now - firstShakeTime) >= minDoubleShakeIntervalMs) {
-                // Second shake detected within valid window! Double shake confirmed!
-                firstShakeTime = 0L
-                lastTriggerTime = now
-                triggerHaptic()
-                onShakeTriggered()
-            }
+        if (triggered) {
+            triggerHaptic()
+            onShakeTriggered()
         }
     }
 
@@ -6157,7 +6151,6 @@ fun PanelHost(
                 Column(
                     Modifier
                         .fillMaxSize()
-                        .statusBarsPadding()
                 ) {
                     HorizontalPager(
                         state = pagerState,
@@ -6173,7 +6166,9 @@ fun PanelHost(
                         )
                     ) { page ->
                         if (page == 0) {
-                            NotificationPanel(ui, panel, isLocked)
+                            Box(Modifier.fillMaxSize().statusBarsPadding()) {
+                                NotificationPanel(ui, panel, isLocked)
+                            }
                         } else {
                             ControlCenter(ui, panel, onOpenStandBy = onOpenStandBy)
                         }
@@ -6345,15 +6340,26 @@ fun NotificationPanel(ui: Ui, panel: PanelController? = null, isLocked: Boolean 
                                 .liquidGlass(Glass.XosFrosted, RoundedCornerShape(22.dp))
                                 .padding(14.dp)
                         ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Text(h.title.ifBlank { h.pkg }, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                                if (h.text.isNotBlank()) {
-                                    Text(
-                                        if (isLocked && ui.cfg.privacyLockRedaction.v) "Contents hidden while locked" else h.text,
-                                        color = Color.White.copy(0.75f),
-                                        fontSize = 12.5.sp,
-                                        maxLines = 2
-                                    )
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                CachedAppIcon(
+                                    packageName = h.pkg,
+                                    label = h.title.ifBlank { h.pkg },
+                                    size = 28.dp,
+                                    shape = RoundedCornerShape(8.dp)
+                                )
+                                Column(verticalArrangement = Arrangement.spacedBy(3.dp), modifier = Modifier.weight(1f)) {
+                                    Text(h.title.ifBlank { h.pkg }, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                    if (h.text.isNotBlank()) {
+                                        Text(
+                                            if (isLocked && ui.cfg.privacyLockRedaction.v) "Contents hidden while locked" else h.text,
+                                            color = Color.White.copy(0.75f),
+                                            fontSize = 12.5.sp,
+                                            maxLines = 2
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -6477,20 +6483,27 @@ fun NotificationPanel(ui: Ui, panel: PanelController? = null, isLocked: Boolean 
                                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                                         modifier = Modifier.weight(1f)
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(24.dp)
-                                                .clip(CircleShape)
-                                                .background(if (isPinned) Color.White else Color.White.copy(0.18f)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                Icons.Rounded.Notifications,
-                                                null,
-                                                tint = if (isPinned) Color(0xFF0F172A) else Color.White,
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                        }
+                                        CachedAppIcon(
+                                            packageName = n.pkg,
+                                            label = label,
+                                            size = 26.dp,
+                                            shape = RoundedCornerShape(7.dp),
+                                            fallbackContent = {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .fillMaxSize()
+                                                        .background(if (isPinned) Color.White else Color.White.copy(0.18f)),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        Icons.Rounded.Notifications,
+                                                        null,
+                                                        tint = if (isPinned) Color(0xFF0F172A) else Color.White,
+                                                        modifier = Modifier.size(14.dp)
+                                                    )
+                                                }
+                                            }
+                                        )
                                         Text(
                                             label,
                                             color = Color.White.copy(0.92f),
@@ -9050,6 +9063,16 @@ fun SettingsScreen(
                 }
             )
         )
+        add(
+            SettingsItemModel(
+                section = "Appearance",
+                title = "Customize Liquid Glass",
+                value = com.xos20.launcher.liquidglass.VoidyGlassStore.config.value.mode.label,
+                icon = Icons.Rounded.Palette,
+                iconBg = IosSettingsColors.SystemCyan,
+                subGroup = "Glass & Optics"
+            ) { dlg = "voidy_customize" }
+        )
         add(SettingsItemModel("Appearance", "Icon Pack", if (ui.icons.pack.count > 0) "${ui.icons.pack.count}" else "Import", Icons.Rounded.Style, IosSettingsColors.SystemOrange, "Icons & Motion") { pickZip.launch(arrayOf("*/*")) })
         add(
             SettingsItemModel(
@@ -9127,6 +9150,29 @@ fun SettingsScreen(
         )
         add(SettingsItemModel("Home & Lock", "Dock Layout", "${cfg.dockSlots.v} icons • ${cfg.dockIconSizeDp.v}dp", Icons.Rounded.ViewWeek, IosSettingsColors.SystemBlue, "Clock & Dock") { dlg = "dock_settings" })
         add(SettingsItemModel("Home & Lock", "Charging Animations", "${ChargingPrefs.load(ctx).style.id} • ${ChargingPrefs.load(ctx).style.title}", Icons.Rounded.BatteryChargingFull, IosSettingsColors.SystemGreen, "Clock & Dock") { onOpenChargingSettings() })
+        add(
+            SettingsItemModel(
+                section = "Home & Lock",
+                title = "Drawer Mode",
+                value = if (XosDrawerModeStore.isAppLibraryOnly) "App Library Only" else "App Library + Drawer",
+                icon = Icons.Rounded.Apps,
+                iconBg = IosSettingsColors.SystemIndigo,
+                subGroup = "Workspace",
+                dropdownOptions = listOf(
+                    XosDrawerModeStore.MODE_APP_LIBRARY_ONLY to ("App Library Only" to "Rightmost swipe page (XOS 17)"),
+                    XosDrawerModeStore.MODE_DRAWER to ("App Library + Drawer" to "Bottom swipe drawer with Categories")
+                ).map { (modeVal, pair) ->
+                    val (lbl, sub) = pair
+                    SettingsDropdownOption(
+                        label = lbl,
+                        subtitle = sub,
+                        selected = if (modeVal == XosDrawerModeStore.MODE_APP_LIBRARY_ONLY) XosDrawerModeStore.isAppLibraryOnly else !XosDrawerModeStore.isAppLibraryOnly
+                    ) {
+                        XosDrawerModeStore.setMode(ctx, modeVal)
+                    }
+                }
+            )
+        )
         add(
             SettingsItemModel(
                 section = "Home & Lock",
@@ -9353,6 +9399,7 @@ fun SettingsScreen(
                 }
             )
         )
+        add(SettingsItemModel("Privacy & System", "Void Setup Studio", "Liquid Glass & Themes", Icons.Rounded.Palette, IosSettingsColors.SystemPink, "Voidy OS Suite") { VoidLauncherThemeStore.openSetup() })
         add(SettingsItemModel("Privacy & System", "StandBy Display", "OLED Clock & Widgets", Icons.Rounded.LockClock, IosSettingsColors.SystemIndigo, "Voidy OS Suite") { onOpenStandBy() })
         add(SettingsItemModel("Privacy & System", "Voidy OS Feature Suite", "${VoidyOsFeatureCatalog.all.size} Features", Icons.Rounded.AutoAwesome, IosSettingsColors.SystemBlue, "Voidy OS Suite") { onOpenEcosystem() })
         add(SettingsItemModel("Privacy & System", "Software Update", "26.3 Beta 7", Icons.Rounded.SystemUpdate, IosSettingsColors.SystemBlue, "System & Maintenance") { onOpenSoftwareUpdate() })
@@ -10109,6 +10156,16 @@ fun SettingsScreen(
                 }
             }
         }
+        if (dlg == "voidy_customize") {
+            com.xos20.launcher.liquidglass.VoidyCustomizeBottomSheet(
+                visible = true,
+                onDismiss = { dlg = "" },
+                onLegacyIconStyleChanged = { nextStyle ->
+                    cfg.iconStyle.set(nextStyle)
+                    ui.icons.clear()
+                }
+            )
+        }
         if (dlg == "glass_preview") {
             Dialog(
                 onDismissRequest = { dlg = "" },
@@ -10583,7 +10640,7 @@ fun Modifier.shellGestures(
     if (!enabled) return@pointerInput
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-        val topZone = down.position.y < size.height * 0.15f
+        val topZone = down.position.y < size.height * 0.22f
         val bottomZone = down.position.y > size.height * 0.85f
         val dt = dockTop(); val jarvisZone = dt > 0f && down.position.y in (dt - 36.dp.toPx())..dt   // thin strip just above the dock
         val slop = viewConfiguration.touchSlop; val tracker = VelocityTracker(); tracker.addPosition(down.uptimeMillis, down.position)
@@ -10969,6 +11026,26 @@ fun EditModeBar(
 
             Box(
                 modifier = Modifier
+                    .defaultMinSize(minWidth = 82.dp, minHeight = 42.dp)
+                    .xosBouncyPress()
+                    .liquidGlass(Glass.Pill, CircleShape)
+                    .clickable { onOpenDialog("voidy_customize") }
+                    .padding(horizontal = 16.dp)
+                    .testTag("edit_bar_customize_button"),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Customize",
+                    color = Color.White,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    softWrap = false,
+                    maxLines = 1
+                )
+            }
+
+            Box(
+                modifier = Modifier
                     .defaultMinSize(minWidth = 86.dp, minHeight = 42.dp)
                     .xosBouncyPress()
                     .clip(CircleShape)
@@ -11197,6 +11274,7 @@ class MainActivity : FragmentActivity() {
         runCatching {
             window.setFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED, WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED)
             XosIconPipeline.configureForRam(this)
+            AppIconCache.configureForDevice(this)
             com.xos20.launcher.perf.WallpaperBlurCache.configureForDevice(this)
             val sp = getSharedPreferences("xos20", 0)
             applyDisplayRefreshRate(sp.getInt("refreshRate", com.xos20.launcher.perf.XosRefreshRateEngine.DEFAULT_CHOICE))
@@ -11250,6 +11328,7 @@ class MainActivity : FragmentActivity() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         XosIconPipeline.trimMemory(level)
+        AppIconCache.trimMemory(level)
         com.xos20.launcher.perf.WallpaperBlurCache.trimMemory(level)
     }
 
@@ -11320,6 +11399,7 @@ fun XosApp(act: MainActivity) {
     LaunchedEffect(Unit) {
         XosDrawerModeStore.preload(act)
         LiquidGlassManager.init(act)
+        com.xos20.launcher.liquidglass.VoidyGlassStore.preload(act)
         MotionPrefs.init(act)
         XosThemeStore.load(act)
         VoidOsStyleStore.load(act)
@@ -11345,7 +11425,14 @@ fun XosApp(act: MainActivity) {
         AutomationRuleStore(act.getSharedPreferences("xos_automation", Context.MODE_PRIVATE))
             .evaluateBatteryAndTime(act, batPct, isChg, wifiOn, cfg, xArenaEngine = null)
     }
-    var showBootAnimation by remember { mutableStateOf(true) }
+    var showBootAnimation by remember { mutableStateOf(!XosProcessState.bootAnimationPlayed) }
+    LaunchedEffect(Unit) {
+        Torch.ensureCallback(act)
+        if (!XosProcessState.photoBootAdvanced) {
+            XosProcessState.photoBootAdvanced = true
+            PhotosWidgetConfigStore.advanceAllForBoot(act)
+        }
+    }
     val repo = remember { AppRepo(act) }
     val pack = remember { IconPack(act).also { it.load() } }
     val icons = remember { IconStore(act, pack) }
@@ -11378,8 +11465,10 @@ fun XosApp(act: MainActivity) {
     }
     var screen by remember { mutableStateOf<Screen>(Screen.Home) }
     val securityManager = remember { XosLockSecurityManager(act.getSharedPreferences("xos_security", 0)) }
-    // Only lock automatically when Glow Lock is enabled AND XOS 2.0 is the active default launcher
-    var isDeviceLocked by remember { mutableStateOf(shouldActivateXosLockScreen(act)) }
+    // Lock ONLY when Glow Lock is enabled, default launcher, AND explicitly locked by power-button / boot
+    var isDeviceLocked by remember {
+        mutableStateOf(shouldActivateXosLockScreen(act) && securityManager.isDeviceLocked)
+    }
     val depthEngine = remember { XosDepthEngine(act.getSharedPreferences("xos_depth", 0)) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -11968,9 +12057,11 @@ fun XosApp(act: MainActivity) {
             }
         }
 
-        val totalPagerPages = (st.pages + if (ui.dragCoordinator.pendingGhostPage && st.pages < 8) 1 else 0).coerceAtLeast(1)
+        val appLibraryRightPage = XosDrawerModeStore.isAppLibraryOnly
+        val homePagesCount = (st.pages + if (ui.dragCoordinator.pendingGhostPage && st.pages < 8) 1 else 0).coerceAtLeast(1)
+        val totalPagerPages = homePagesCount + if (appLibraryRightPage) 1 else 0
         val pager = rememberPagerState { totalPagerPages }
-        ui.page = { pager.currentPage.coerceAtMost(totalPagerPages - 1) }
+        ui.page = { pager.currentPage.coerceAtMost(homePagesCount - 1) }
         LaunchedEffect(pager.isScrollInProgress, ui.dragCoordinator.isDragging, panel.visible, st.drag != null) {
             if (pager.isScrollInProgress || ui.dragCoordinator.isDragging || panel.visible || st.drag != null) {
                 com.xos20.launcher.perf.InteractionGate.begin("home_motion")
@@ -12022,12 +12113,9 @@ fun XosApp(act: MainActivity) {
             }
         }
 
-        BackHandler(
-            enabled = spotlightOpen || st.deleteConfirmFor != null || st.deleteConfirmDockApp != null ||
-                st.menuFor != null || st.menuForDockApp != null || st.selecting ||
-                smartSidebarOpen || xboostOpen || panel.visible || jarvis || st.openFolder != null || st.editing || screen != Screen.Home
-        ) {
+        BackHandler(enabled = true) {
             when {
+                isDeviceLocked -> Unit // Consume back while locked — never finish launcher
                 spotlightOpen -> spotlightOpen = false
                 st.deleteConfirmFor != null || st.deleteConfirmDockApp != null -> {
                     st.deleteConfirmFor = null
@@ -12044,7 +12132,8 @@ fun XosApp(act: MainActivity) {
                 jarvis -> jarvis = false
                 st.openFolder != null -> st.openFolder = null
                 st.editing -> st.editing = false
-                else -> screen = Screen.Home
+                screen != Screen.Home -> screen = Screen.Home
+                else -> Unit // Already on Home screen: swallow Back so launcher never exits or reboots to lock screen
             }
         }
 
@@ -12208,7 +12297,13 @@ fun XosApp(act: MainActivity) {
                 enabled = screen == Screen.Home && !st.editing && !st.selecting && st.drag == null && !jarvis && st.openFolder == null,
                 dockTop = { ui.dockTop },
                 onPanelBegin = { panel.begin(it) }, onPanelDrag = { p -> scope.launch { panel.drag(p) } }, onPanelEnd = { open, vel -> scope.launch { panel.settle(open, vel) } },
-                onSwipeUp = { screen = Screen.Drawer }, onJarvis = { jarvis = true },
+                onSwipeUp = {
+                    if (appLibraryRightPage) {
+                        scope.launch { pager.animateScrollToPage(totalPagerPages - 1) }
+                    } else {
+                        screen = Screen.Drawer
+                    }
+                }, onJarvis = { jarvis = true },
                 onRecents = {
                     if (!isDeviceLocked) {
                         screen = Screen.Recents
@@ -12278,7 +12373,16 @@ fun XosApp(act: MainActivity) {
                                 }
                             }
                     ) {
-                        HomePage(p, ui)
+                        if (appLibraryRightPage && p == totalPagerPages - 1) {
+                            Xos17AppLibraryPage(
+                                ui = ui,
+                                apps = apps.filter { !cfg.isEntryHidden(it) },
+                                isLightWall = isLightHomeWall,
+                                onLaunchApp = { ui.launch(it) }
+                            )
+                        } else {
+                            HomePage(p, ui)
+                        }
                     }
                 }
 
@@ -12972,9 +13076,12 @@ fun XosApp(act: MainActivity) {
             )
 
             // Redmagic Desktop Mate AI Companion, Wake-Word Listener & Global Studio Modal
-            LaunchedEffect(Unit) { SidekickAiStore.ensureLoaded(act) }
+            LaunchedEffect(Unit) {
+                SidekickAiStore.ensureLoaded(act)
+                VoidLauncherThemeStore.ensureLoaded(act)
+            }
             SidekickWakeListenerHost()
-            if (SidekickAiStore.isCompanionVisible && screen == Screen.Home && !st.editing && !isDeviceLocked && !jarvis && !panel.visible) {
+            if (SidekickAiStore.isCompanionVisible && screen == Screen.Home && !st.editing && !isDeviceLocked && !jarvis && !panel.visible && !VoidLauncherThemeStore.showSetupOverlay && !VoidLauncherThemeStore.showLauncherGuide) {
                 FloatingSidekickBubble(
                     onOpenJarvisVoice = {
                         screen = Screen.Home
@@ -12995,6 +13102,30 @@ fun XosApp(act: MainActivity) {
                     }
                 )
             }
+            AnimatedVisibility(
+                visible = VoidLauncherThemeStore.showSetupOverlay,
+                enter = fadeIn(tween(240)),
+                exit = fadeOut(tween(200)),
+                modifier = Modifier.zIndex(220f)
+            ) {
+                VoidLiquidGlassSetupScreen(
+                    ui = ui,
+                    onDismiss = {
+                        screen = Screen.Home
+                        VoidLauncherThemeStore.closeSetup()
+                    }
+                )
+            }
+            AnimatedVisibility(
+                visible = VoidLauncherThemeStore.showLauncherGuide && !VoidLauncherThemeStore.showSetupOverlay,
+                enter = fadeIn(tween(260)),
+                exit = fadeOut(tween(200)),
+                modifier = Modifier.zIndex(210f)
+            ) {
+                MoraInteractiveGuideOverlay(
+                    onFinish = { VoidLauncherThemeStore.finishLauncherGuide(act) }
+                )
+            }
 
             // Three-finger swipe down screenshot shutter flash and preview capsule
             ScreenshotVisualEffect(
@@ -13010,7 +13141,10 @@ fun XosApp(act: MainActivity) {
                     screenshotEffectVisible = false
                 }
             )
-            XosChargingOverlayHost()
+            XosChargingOverlayHost(onOpenSettings = {
+                XosChargingController.dismiss()
+                screen = Screen.ChargingSettings
+            })
 
             // Edit Mode Dialogs
             if (editDialog == "add_widget") {
@@ -13059,6 +13193,16 @@ fun XosApp(act: MainActivity) {
                         onBack = { editDialog = null }
                     )
                 }
+            }
+            if (editDialog == "voidy_customize") {
+                com.xos20.launcher.liquidglass.VoidyCustomizeBottomSheet(
+                    visible = true,
+                    onDismiss = { editDialog = null },
+                    onLegacyIconStyleChanged = { nextStyle ->
+                        cfg.iconStyle.set(nextStyle)
+                        icons.clear()
+                    }
+                )
             }
             val xosInk = adaptiveGlassInk(isLightHomeWall)
             val xosSub = adaptiveGlassSubInk(isLightHomeWall)
@@ -14175,10 +14319,13 @@ fun XosApp(act: MainActivity) {
                 )
             }
 
-            // Infinix XOS 16 Ultra Pro Max Halftone Dot-Matrix Fast Boot Sequence
+            // Infinix XOS 16 Ultra Pro Max Halftone Dot-Matrix Fast Boot Sequence (once per cold process start)
             if (showBootAnimation) {
                 XosHalftoneBootSequence(
-                    onFinished = { showBootAnimation = false }
+                    onFinished = {
+                        XosProcessState.bootAnimationPlayed = true
+                        showBootAnimation = false
+                    }
                 )
             }
 
